@@ -1,0 +1,27 @@
+# tm
+
+`tm` is a Windows 11-only taskbar traffic monitor written in Rust. It shows compact upload and
+download rates beside the primary taskbar clock.
+
+## Build
+
+Open a Visual Studio 2022/2026 developer environment with the MSVC toolchain and run:
+
+```powershell
+cargo build --release
+```
+
+Run `target\release\tm.exe`. It does not request administrator elevation.
+
+## Behavior
+
+- Network counters are sampled once per second.
+- Default IPv4 and IPv6 routes are used to select the active interfaces automatically.
+- Interface and counter resets clear the rate baseline rather than showing a false spike.
+- Sampling or Windows API failures show `--` instead of pretending that traffic is zero.
+- The overlay synchronizes with the primary taskbar every 250 ms and follows taskbar and
+  notification-area geometry.
+- It hides with the taskbar when auto-hide is enabled and retries taskbar discovery after
+  Explorer restarts.
+
+Windows taskbar internals may change between Windows updates.

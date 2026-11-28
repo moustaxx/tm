@@ -1,0 +1,443 @@
+use std::ffi::c_void;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Rect {
+    pub left: i32,
+    pub top: i32,
+    pub right: i32,
+    pub bottom: i32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Size {
+    pub width: i32,
+    pub height: i32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TaskbarGeometry {
+    pub taskbar: Rect,
+    pub notification_area: Rect,
+    pub dpi: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TaskbarError {
+    TaskbarNotFound,
+    WindowsApi {
+        function: &'static str,
+        code: u32,
+    },
+}
+
+#[derive(Clone, Copy)]
+#[repr(C)]
+struct WinRect {
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+}
+
+#[repr(C)]
+struct PaintStruct {
+    hdc: isize,
+    erase: i32,
+    rc_paint: WinRect,
+    restore: i32,
+    inc_update: i32,
+    reserved: [u8; 32],
+}
+
+#[repr(C)]
+struct WndClassExW {
+    size: u32,
+    style: u32,
+    wnd_proc: Option<unsafe extern "system" fn(isize, u32, usize, isize) -> isize>,
+    cls_extra: i32,
+    wnd_extra: i32,
+    instance: isize,
+    icon: isize,
+    cursor: isize,
+    background: isize,
+    menu_name: *const u16,
+    class_name: *const u16,
+    icon_small: isize,
+}
+
+#[repr(C)]
+struct AppBarData {
+    size: u32,
+    hwnd: isize,
+    callback_message: u32,
+    edge: u32,
+    rect: WinRect,
+    lparam: isize,
+}
+
+#[link(name = "user32")]
+unsafe extern "system" {
+    fn FindWindowW(class_name: *const u16, window_name: *const u16) -> isize;
+    fn FindWindowExW(parent: isize, after: isize, class_name: *const u16, window_name: *const u16) -> isize;
+    fn GetWindowRect(hwnd: isize, rect: *mut WinRect) -> i32;
+    fn GetDpiForWindow(hwnd: isize) -> u32;
+    fn IsWindow(hwnd: isize) -> i32;
+    fn IsWindowVisible(hwnd: isize) -> i32;
+    fn RegisterClassExW(class: *const WndClassExW) -> u16;
+    fn CreateWindowExW(
+        ex_style: u32,
+        class_name: *const u16,
+        window_name: *const u16,
+        style: u32,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+        parent: isize,
+        menu: isize,
+        instance: isize,
+        param: *const c_void,
+    ) -> isize;
+    fn SetWindowTextW(hwnd: isize, text: *const u16) -> i32;
+    fn InvalidateRect(hwnd: isize, rect: *const WinRect, erase: i32) -> i32;
+    fn GetClientRect(hwnd: isize, rect: *mut WinRect) -> i32;
+    fn BeginPaint(hwnd: isize, paint: *mut PaintStruct) -> isize;
+    fn EndPaint(hwnd: isize, paint: *const PaintStruct) -> i32;
+    fn FillRect(hdc: isize, rect: *const WinRect, brush: isize) -> i32;
+    fn CreateSolidBrush(color: u32) -> isize;
+    fn DeleteObject(object: isize) -> i32;
+    fn SetBkMode(hdc: isize, mode: i32) -> i32;
+    fn SetTextColor(hdc: isize, color: u32) -> u32;
+    fn DrawTextW(hdc: isize, text: *const u16, length: i32, rect: *mut WinRect, format: u32) -> i32;
+    fn GetWindowTextLengthW(hwnd: isize) -> i32;
+    fn GetWindowTextW(hwnd: isize, text: *mut u16, max_count: i32) -> i32;
+    fn DefWindowProcW(hwnd: isize, message: u32, wparam: usize, lparam: isize) -> isize;
+    fn ShowWindow(hwnd: isize, command: i32) -> i32;
+    fn SetWindowPos(
+        hwnd: isize,
+        insert_after: isize,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+        flags: u32,
+    ) -> i32;
+    fn GetModuleHandleW(name: *const u16) -> isize;
+    fn SetProcessDpiAwarenessContext(context: isize) -> i32;
+}
+
+#[link(name = "shell32")]
+unsafe extern "system" {
+    fn SHAppBarMessage(message: u32, data: *mut AppBarData) -> isize;
+}
+
+const WM_PAINT: u32 = 15;
+const DT_SINGLELINE: u32 = 0x20;
+const DT_VCENTER: u32 = 0x4;
+const DT_RIGHT: u32 = 0x2;
+const TRANSPARENT: i32 = 1;
+const SW_HIDE: i32 = 0;
+const SW_SHOWNOACTIVATE: i32 = 4;
+const SWP_NOACTIVATE: u32 = 0x10;
+const SWP_NOOWNERZORDER: u32 = 0x200;
+const WS_POPUP: u32 = 0x80000000;
+const WS_EX_TOOLWINDOW: u32 = 0x00000080;
+const WS_EX_TRANSPARENT: u32 = 0x20;
+const WS_EX_NOACTIVATE: u32 = 0x08000000;
+const WS_EX_TOPMOST: u32 = 0x00000008;
+const HWND_TOPMOST: isize = -1;
+const DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2: isize = -4;
+const ABM_GETSTATE: u32 = 4;
+const ABS_AUTOHIDE: isize = 1;
+
+fn wide(value: &str) -> Vec<u16> {
+    value.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+pub fn calculate_overlay_rect(geometry: &TaskbarGeometry, size: Size) -> Rect {
+    let scale = geometry.dpi as f64 / 96.0;
+    let mut width = ((size.width as f64 * scale).round() as i32).max(1);
+    let mut height = ((size.height as f64 * scale).round() as i32).max(1);
+
+    width = width.min(geometry.taskbar.right - geometry.taskbar.left);
+    height = height.min(geometry.taskbar.bottom - geometry.taskbar.top);
+
+    let mut left = geometry.notification_area.left - width;
+    left = left.clamp(
+        geometry.taskbar.left,
+        geometry.taskbar.right - width,
+    );
+    let top = geometry.taskbar.top
+        + ((geometry.taskbar.bottom - geometry.taskbar.top - height) / 2);
+
+    Rect {
+        left,
+        top,
+        right: left + width,
+        bottom: top + height,
+    }
+}
+
+pub fn should_show_overlay(
+    taskbar_visible: bool,
+    taskbar_height: i32,
+    auto_hidden: bool,
+) -> bool {
+    taskbar_visible
+        && taskbar_height > 2
+        && (!auto_hidden || taskbar_height > 2)
+}
+
+pub fn overlay_window_flags() -> (u32, isize) {
+    (
+        WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOPMOST,
+        HWND_TOPMOST,
+    )
+}
+
+unsafe extern "system" fn overlay_wnd_proc(
+    hwnd: isize,
+    message: u32,
+    wparam: usize,
+    lparam: isize,
+) -> isize {
+    match message {
+        WM_PAINT => unsafe {
+            let mut paint = std::mem::MaybeUninit::<PaintStruct>::zeroed();
+            let hdc = BeginPaint(hwnd, paint.as_mut_ptr());
+            let paint = paint.assume_init();
+            let mut client = WinRect { left: 0, top: 0, right: 0, bottom: 0 };
+            GetClientRect(hwnd, &mut client);
+            let brush = CreateSolidBrush(0x00191919);
+            FillRect(hdc, &client, brush);
+            DeleteObject(brush);
+            SetBkMode(hdc, TRANSPARENT);
+            SetTextColor(hdc, 0x00ffffff);
+            let length = GetWindowTextLengthW(hwnd);
+            let mut text = vec![0u16; (length + 1) as usize];
+            GetWindowTextW(hwnd, text.as_mut_ptr(), length + 1);
+            DrawTextW(hdc, text.as_ptr(), length, &mut client, DT_SINGLELINE | DT_VCENTER | DT_RIGHT);
+            EndPaint(hwnd, &paint);
+            0
+        },
+        _ => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
+    }
+}
+
+pub struct OverlayWindow {
+    hwnd: isize,
+    taskbar_hwnd: isize,
+}
+
+impl OverlayWindow {
+    pub fn create() -> Result<Self, TaskbarError> {
+        unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+        let taskbar_hwnd = find_taskbar_hwnd()?;
+        let class_name = wide("TmTrafficMonitorOverlay");
+        let instance = unsafe { GetModuleHandleW(std::ptr::null()) };
+        let class = WndClassExW {
+            size: std::mem::size_of::<WndClassExW>() as u32,
+            style: 0,
+            wnd_proc: Some(overlay_wnd_proc),
+            cls_extra: 0,
+            wnd_extra: 0,
+            instance,
+            icon: 0,
+            cursor: 0,
+            background: 0,
+            menu_name: std::ptr::null(),
+            class_name: class_name.as_ptr(),
+            icon_small: 0,
+        };
+        unsafe { RegisterClassExW(&class) };
+
+        let title = wide("0 B/s  0 B/s");
+        let hwnd = unsafe {
+            let (extended_style, _) = overlay_window_flags();
+            CreateWindowExW(
+                extended_style,
+                class_name.as_ptr(),
+                title.as_ptr(),
+                WS_POPUP,
+                0,
+                0,
+                180,
+                32,
+                0,
+                0,
+                instance,
+                std::ptr::null(),
+            )
+        };
+        if hwnd == 0 {
+            return Err(TaskbarError::WindowsApi {
+                function: "CreateWindowExW",
+                code: std::io::Error::last_os_error().raw_os_error().unwrap_or(0) as u32,
+            });
+        }
+
+        let mut window = Self { hwnd, taskbar_hwnd };
+        window.sync_taskbar()?;
+        Ok(window)
+    }
+
+    pub fn set_rates(&mut self, download: &str, upload: &str) {
+        let title = wide(&format!("{download}  {upload}"));
+        unsafe {
+            SetWindowTextW(self.hwnd, title.as_ptr());
+            InvalidateRect(self.hwnd, std::ptr::null(), 1);
+        }
+    }
+
+    pub fn sync_taskbar(&mut self) -> Result<(), TaskbarError> {
+        if unsafe { IsWindow(self.taskbar_hwnd) } == 0 {
+            match find_taskbar_hwnd() {
+                Ok(hwnd) => self.taskbar_hwnd = hwnd,
+                Err(error) => {
+                    unsafe { ShowWindow(self.hwnd, SW_HIDE) };
+                    return Err(error);
+                }
+            }
+        }
+
+        let mut taskbar_rect = WinRect { left: 0, top: 0, right: 0, bottom: 0 };
+        if unsafe { GetWindowRect(self.taskbar_hwnd, &mut taskbar_rect) } == 0 {
+            return Err(TaskbarError::WindowsApi {
+                function: "GetWindowRect",
+                code: std::io::Error::last_os_error().raw_os_error().unwrap_or(0) as u32,
+            });
+        }
+
+        let tray_name = wide("TrayNotifyWnd");
+        let tray_hwnd = unsafe {
+            FindWindowExW(self.taskbar_hwnd, 0, tray_name.as_ptr(), std::ptr::null())
+        };
+        let mut notification_rect = taskbar_rect;
+        if tray_hwnd != 0 {
+            unsafe { GetWindowRect(tray_hwnd, &mut notification_rect) };
+        }
+
+        let dpi = unsafe { GetDpiForWindow(self.taskbar_hwnd) }.max(96);
+        let geometry = TaskbarGeometry {
+            taskbar: Rect {
+                left: taskbar_rect.left,
+                top: taskbar_rect.top,
+                right: taskbar_rect.right,
+                bottom: taskbar_rect.bottom,
+            },
+            notification_area: Rect {
+                left: notification_rect.left,
+                top: notification_rect.top,
+                right: notification_rect.right,
+                bottom: notification_rect.bottom,
+            },
+            dpi,
+        };
+        let overlay = calculate_overlay_rect(&geometry, Size { width: 180, height: 32 });
+
+        let mut appbar = AppBarData {
+            size: std::mem::size_of::<AppBarData>() as u32,
+            hwnd: 0,
+            callback_message: 0,
+            edge: 0,
+            rect: WinRect { left: 0, top: 0, right: 0, bottom: 0 },
+            lparam: 0,
+        };
+        let state = unsafe { SHAppBarMessage(ABM_GETSTATE, &mut appbar) };
+        let auto_hidden = (state & ABS_AUTOHIDE) != 0;
+        let visible = unsafe { IsWindowVisible(self.taskbar_hwnd) } != 0;
+        let taskbar_height = taskbar_rect.bottom - taskbar_rect.top;
+        let should_show = should_show_overlay(visible, taskbar_height, auto_hidden);
+        let (_, insert_after) = overlay_window_flags();
+
+        unsafe {
+            SetWindowPos(
+                self.hwnd,
+                insert_after,
+                overlay.left,
+                overlay.top,
+                overlay.right - overlay.left,
+                overlay.bottom - overlay.top,
+                SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+            );
+            if should_show {
+                ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
+            } else {
+                ShowWindow(self.hwnd, SW_HIDE);
+            }
+        }
+
+        Ok(())
+    }
+}
+
+fn find_taskbar_hwnd() -> Result<isize, TaskbarError> {
+    let class_name = wide("Shell_TrayWnd");
+    let hwnd = unsafe { FindWindowW(class_name.as_ptr(), std::ptr::null()) };
+    if hwnd == 0 {
+        Err(TaskbarError::TaskbarNotFound)
+    } else {
+        Ok(hwnd)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn assert_overlay_is_beside_notification_area(geometry: TaskbarGeometry, size: Size) {
+        let overlay = calculate_overlay_rect(&geometry, size);
+        assert!(overlay.left >= geometry.taskbar.left);
+        assert!(overlay.right <= geometry.taskbar.right);
+        assert!(overlay.top >= geometry.taskbar.top);
+        assert!(overlay.bottom <= geometry.taskbar.bottom);
+        assert!(overlay.right <= geometry.notification_area.left);
+    }
+
+    #[test]
+    fn places_overlay_on_bottom_taskbar_at_100_percent_dpi() {
+        let geometry = TaskbarGeometry {
+            taskbar: Rect { left: 1920, top: 1040, right: 3840, bottom: 1080 },
+            notification_area: Rect { left: 3480, top: 1040, right: 3840, bottom: 1080 },
+            dpi: 96,
+        };
+        let overlay = calculate_overlay_rect(&geometry, Size { width: 180, height: 32 });
+        assert_eq!(overlay.left, 3300);
+        assert_eq!(overlay.right, 3480);
+        assert_eq!(overlay.top, 1044);
+        assert_eq!(overlay.bottom, 1076);
+        assert_overlay_is_beside_notification_area(geometry, Size { width: 180, height: 32 });
+    }
+
+    #[test]
+    fn places_overlay_on_bottom_taskbar_at_150_percent_dpi() {
+        let geometry = TaskbarGeometry {
+            taskbar: Rect { left: -1920, top: 1040, right: 0, bottom: 1080 },
+            notification_area: Rect { left: -360, top: 1040, right: 0, bottom: 1080 },
+            dpi: 144,
+        };
+        let overlay = calculate_overlay_rect(&geometry, Size { width: 180, height: 32 });
+        assert_eq!(overlay.left, -630);
+        assert_eq!(overlay.right, -360);
+        assert_eq!(overlay.top, 1040);
+        assert_eq!(overlay.bottom, 1080);
+        assert_overlay_is_beside_notification_area(geometry, Size { width: 180, height: 32 });
+    }
+
+    #[test]
+    fn keeps_overlay_hidden_for_auto_hidden_taskbar_bounds() {
+        assert!(!should_show_overlay(true, 2, true));
+        assert!(should_show_overlay(true, 40, true));
+        assert!(should_show_overlay(true, 40, false));
+        assert!(!should_show_overlay(false, 40, false));
+    }
+
+    #[test]
+    fn overlay_window_uses_topmost_nonactivating_flags() {
+        let (extended_style, insert_after) = overlay_window_flags();
+        assert_ne!(extended_style & WS_EX_TOPMOST, 0);
+        assert_ne!(extended_style & WS_EX_NOACTIVATE, 0);
+        assert_ne!(extended_style & WS_EX_TRANSPARENT, 0);
+        assert_eq!(insert_after, HWND_TOPMOST);
+    }
+}
