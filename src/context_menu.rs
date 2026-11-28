@@ -25,7 +25,7 @@ pub enum MenuAction {
     Exit,
 }
 
-pub fn show_context_menu(owner: HWND, current: SpeedUnit) -> Option<MenuAction> {
+pub fn show_context_menu(owner: HWND, foreground: HWND, current: SpeedUnit) -> Option<MenuAction> {
     let menu = match unsafe { CreatePopupMenu() } {
         Ok(menu) => menu,
         Err(error) => {
@@ -45,7 +45,14 @@ pub fn show_context_menu(owner: HWND, current: SpeedUnit) -> Option<MenuAction> 
     };
 
     let mut submenu_attached = false;
-    let selection = build_and_track_menu(menu, unit_menu, owner, current, &mut submenu_attached);
+    let selection = build_and_track_menu(
+        menu,
+        unit_menu,
+        owner,
+        foreground,
+        current,
+        &mut submenu_attached,
+    );
     if !submenu_attached {
         if let Err(error) = unsafe { DestroyMenu(unit_menu) } {
             log_error("destroying speed unit submenu", &error);
@@ -68,6 +75,7 @@ fn build_and_track_menu(
     menu: windows::Win32::UI::WindowsAndMessaging::HMENU,
     unit_menu: windows::Win32::UI::WindowsAndMessaging::HMENU,
     owner: HWND,
+    foreground: HWND,
     current: SpeedUnit,
     submenu_attached: &mut bool,
 ) -> Result<Option<MenuAction>, Error> {
@@ -108,25 +116,39 @@ fn build_and_track_menu(
     let mut position = POINT::default();
     unsafe {
         GetCursorPos(&mut position)?;
-        if !SetForegroundWindow(owner).as_bool() {
-            return Err(Error::from_thread());
-        }
     }
-    let command = unsafe {
-        TrackPopupMenu(
-            menu,
-            TPM_RETURNCMD | TPM_RIGHTBUTTON,
-            position.x,
-            position.y,
-            Some(0),
-            owner,
-            None,
-        )
-    };
+    let command = track_menu_with_owner(
+        owner,
+        foreground,
+        |foreground| unsafe { SetForegroundWindow(foreground) }.as_bool(),
+        |menu_owner| unsafe {
+            TrackPopupMenu(
+                menu,
+                TPM_RETURNCMD | TPM_RIGHTBUTTON,
+                position.x,
+                position.y,
+                Some(0),
+                menu_owner,
+                None,
+            )
+        },
+    );
     if let Err(error) = unsafe { PostMessageW(Some(owner), WM_NULL, WPARAM(0), LPARAM(0)) } {
         log_error("closing overlay menu", &error);
     }
     Ok(menu_action_from_command(command.0 as u32))
+}
+
+fn track_menu_with_owner<T>(
+    owner: HWND,
+    foreground: HWND,
+    set_foreground: impl FnOnce(HWND) -> bool,
+    track_menu: impl FnOnce(HWND) -> T,
+) -> T {
+    if !set_foreground(foreground) {
+        log_error("activating taskbar for overlay menu", &Error::from_thread());
+    }
+    track_menu(owner)
 }
 
 fn menu_action_from_command(id: u32) -> Option<MenuAction> {

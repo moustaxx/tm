@@ -651,7 +651,11 @@ impl OverlayWindow {
     }
 
     pub fn show_context_menu(&self, current: SpeedUnit) -> Option<MenuAction> {
-        context_menu::show_context_menu(HWND(self.hwnd as *mut c_void), current)
+        context_menu::show_context_menu(
+            HWND(self.hwnd as *mut c_void),
+            HWND(self.taskbar_hwnd as *mut c_void),
+            current,
+        )
     }
 
     pub fn sync_taskbar(&mut self) -> Result<(), TaskbarError> {

@@ -22,3 +22,28 @@ fn maps_unit_submenu_and_exit_commands() {
     assert_eq!(menu_action_from_command(1007), Some(MenuAction::Exit));
     assert_eq!(menu_action_from_command(1008), None);
 }
+
+#[test]
+fn tracks_menu_when_child_foreground_activation_fails() {
+    let owner = HWND(1usize as *mut _);
+    let foreground = HWND(2usize as *mut _);
+    let mut activated = None;
+    let mut tracked = None;
+
+    let command = track_menu_with_owner(
+        owner,
+        foreground,
+        |hwnd| {
+            activated = Some(hwnd);
+            false
+        },
+        |hwnd| {
+            tracked = Some(hwnd);
+            7
+        },
+    );
+
+    assert_eq!(activated, Some(foreground));
+    assert_eq!(tracked, Some(owner));
+    assert_eq!(command, 7);
+}
