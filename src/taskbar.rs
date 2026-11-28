@@ -231,11 +231,10 @@ pub fn format_overlay_rates(download: &str, upload: &str) -> (String, String) {
     (format!("↓ {download}"), format!("↑ {upload}"))
 }
 
-pub fn overlay_size(dpi: u32) -> Size {
-    let scale = dpi.max(96) as f64 / 96.0;
+pub fn overlay_size(_dpi: u32) -> Size {
     Size {
-        width: (180.0 * scale).round() as i32,
-        height: (32.0 * scale).round() as i32,
+        width: 180,
+        height: 32,
     }
 }
 
@@ -563,6 +562,6 @@ mod tests {
     #[test]
     fn overlay_size_is_tall_enough_for_two_lines() {
         assert_eq!(overlay_size(96), Size { width: 180, height: 32 });
-        assert_eq!(overlay_size(144), Size { width: 270, height: 48 });
+        assert_eq!(overlay_size(144), Size { width: 180, height: 32 });
     }
 }
