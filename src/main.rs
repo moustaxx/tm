@@ -1,3 +1,5 @@
+#![cfg_attr(not(test), windows_subsystem = "windows")]
+
 use std::thread;
 use std::time::{Duration, Instant};
 use tm::{
