@@ -37,10 +37,7 @@ pub struct RouteCandidate {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NetworkError {
     NoDefaultRoute,
-    WindowsApi {
-        function: &'static str,
-        code: u32,
-    },
+    WindowsApi { function: &'static str, code: u32 },
 }
 
 pub fn select_default_interfaces(candidates: &[RouteCandidate]) -> Vec<u32> {
@@ -50,15 +47,15 @@ pub fn select_default_interfaces(candidates: &[RouteCandidate]) -> Vec<u32> {
         let mut usable = candidates
             .iter()
             .filter(|candidate| {
-                candidate.family == family
-                    && candidate.is_up
-                    && !candidate.is_loopback
+                candidate.family == family && candidate.is_up && !candidate.is_loopback
             })
             .collect::<Vec<_>>();
 
         usable.sort_by_key(|candidate| {
             (
-                candidate.route_metric.saturating_add(candidate.interface_metric),
+                candidate
+                    .route_metric
+                    .saturating_add(candidate.interface_metric),
                 candidate.interface_index,
             )
         });

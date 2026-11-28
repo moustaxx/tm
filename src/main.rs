@@ -2,10 +2,10 @@ use std::thread;
 use std::time::{Duration, Instant};
 use tm::{
     context_menu::MenuAction,
-    display::{format_rate_with_unit, SpeedUnit},
+    display::{SpeedUnit, format_rate_with_unit},
     network::calculate_rate,
     settings::{load_speed_unit, save_speed_unit},
-    taskbar::{taskbar_sync_interval_ms, OverlayWindow, WM_OVERLAY_CONTEXT_MENU},
+    taskbar::{OverlayWindow, WM_OVERLAY_CONTEXT_MENU, taskbar_sync_interval_ms},
     windows_network::read_default_route_counters,
 };
 
@@ -153,9 +153,7 @@ fn main() {
             }
         }
 
-        if last_taskbar_sync.elapsed()
-            >= Duration::from_millis(taskbar_sync_interval_ms())
-        {
+        if last_taskbar_sync.elapsed() >= Duration::from_millis(taskbar_sync_interval_ms()) {
             last_taskbar_sync = Instant::now();
             if let Some(window) = overlay.as_mut() {
                 if let Err(error) = window.sync_taskbar() {

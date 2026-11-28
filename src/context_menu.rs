@@ -1,11 +1,11 @@
 use crate::display::SpeedUnit;
-use windows::core::{w, Error, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, PostMessageW, SetForegroundWindow,
-    TrackPopupMenu, MF_CHECKED, MF_POPUP, MF_SEPARATOR, MF_STRING, TPM_RETURNCMD, TPM_RIGHTBUTTON,
+    AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, MF_CHECKED, MF_POPUP, MF_SEPARATOR,
+    MF_STRING, PostMessageW, SetForegroundWindow, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu,
     WM_NULL,
 };
+use windows::core::{Error, PCWSTR, w};
 
 const MENU_COMMAND_FIRST: u32 = 1000;
 const MENU_COMMAND_EXIT: u32 = MENU_COMMAND_FIRST + 7;

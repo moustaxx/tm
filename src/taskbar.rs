@@ -27,10 +27,7 @@ pub struct TaskbarGeometry {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TaskbarError {
     TaskbarNotFound,
-    WindowsApi {
-        function: &'static str,
-        code: u32,
-    },
+    WindowsApi { function: &'static str, code: u32 },
 }
 
 #[derive(Clone, Copy)]
@@ -122,7 +119,12 @@ struct AppBarData {
 #[link(name = "user32")]
 unsafe extern "system" {
     fn FindWindowW(class_name: *const u16, window_name: *const u16) -> isize;
-    fn FindWindowExW(parent: isize, after: isize, class_name: *const u16, window_name: *const u16) -> isize;
+    fn FindWindowExW(
+        parent: isize,
+        after: isize,
+        class_name: *const u16,
+        window_name: *const u16,
+    ) -> isize;
     fn PostMessageW(hwnd: isize, message: u32, wparam: usize, lparam: isize) -> i32;
     fn GetWindowRect(hwnd: isize, rect: *mut WinRect) -> i32;
     fn GetDpiForWindow(hwnd: isize) -> u32;
@@ -151,7 +153,8 @@ unsafe extern "system" {
     fn DeleteObject(object: isize) -> i32;
     fn SetBkMode(hdc: isize, mode: i32) -> i32;
     fn SetTextColor(hdc: isize, color: u32) -> u32;
-    fn DrawTextW(hdc: isize, text: *const u16, length: i32, rect: *mut WinRect, format: u32) -> i32;
+    fn DrawTextW(hdc: isize, text: *const u16, length: i32, rect: *mut WinRect, format: u32)
+    -> i32;
     fn GetWindowTextLengthW(hwnd: isize) -> i32;
     fn GetWindowTextW(hwnd: isize, text: *mut u16, max_count: i32) -> i32;
     fn DefWindowProcW(hwnd: isize, message: u32, wparam: usize, lparam: isize) -> isize;
@@ -267,12 +270,9 @@ pub fn calculate_overlay_rect(geometry: &TaskbarGeometry, size: Size) -> Rect {
     height = height.min(geometry.taskbar.bottom - geometry.taskbar.top);
 
     let mut left = geometry.notification_area.left - width;
-    left = left.clamp(
-        geometry.taskbar.left,
-        geometry.taskbar.right - width,
-    );
-    let top = geometry.taskbar.top
-        + ((geometry.taskbar.bottom - geometry.taskbar.top - height) / 2);
+    left = left.clamp(geometry.taskbar.left, geometry.taskbar.right - width);
+    let top =
+        geometry.taskbar.top + ((geometry.taskbar.bottom - geometry.taskbar.top - height) / 2);
 
     Rect {
         left,
@@ -282,14 +282,8 @@ pub fn calculate_overlay_rect(geometry: &TaskbarGeometry, size: Size) -> Rect {
     }
 }
 
-pub fn should_show_overlay(
-    taskbar_visible: bool,
-    taskbar_height: i32,
-    auto_hidden: bool,
-) -> bool {
-    taskbar_visible
-        && taskbar_height > 2
-        && (!auto_hidden || taskbar_height > 2)
+pub fn should_show_overlay(taskbar_visible: bool, taskbar_height: i32, auto_hidden: bool) -> bool {
+    taskbar_visible && taskbar_height > 2 && (!auto_hidden || taskbar_height > 2)
 }
 
 pub fn overlay_window_flags() -> (u32, isize) {
@@ -301,10 +295,7 @@ pub fn overlay_window_flags() -> (u32, isize) {
 
 fn make_layered_pixels_hittable(pixels: &mut [u8]) {
     for pixel in pixels.chunks_exact_mut(4) {
-        let alpha = pixel[0]
-            .max(pixel[1])
-            .max(pixel[2])
-            .max(MIN_HIT_TEST_ALPHA);
+        let alpha = pixel[0].max(pixel[1]).max(pixel[2]).max(MIN_HIT_TEST_ALPHA);
         pixel[0] = alpha;
         pixel[1] = alpha;
         pixel[2] = alpha;
@@ -337,7 +328,9 @@ unsafe extern "system" fn overlay_wnd_proc(
         WM_RBUTTONUP => {
             if unsafe { PostMessageW(hwnd, WM_OVERLAY_CONTEXT_MENU, 0, 0) } == 0 {
                 let error = std::io::Error::last_os_error();
-                let text = wide(&format!("tm: posting overlay menu message failed: {error:?}"));
+                let text = wide(&format!(
+                    "tm: posting overlay menu message failed: {error:?}"
+                ));
                 unsafe { OutputDebugStringW(text.as_ptr()) };
             }
             0
@@ -612,7 +605,12 @@ impl OverlayWindow {
             }
         }
 
-        let mut taskbar_rect = WinRect { left: 0, top: 0, right: 0, bottom: 0 };
+        let mut taskbar_rect = WinRect {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        };
         if unsafe { GetWindowRect(self.taskbar_hwnd, &mut taskbar_rect) } == 0 {
             return Err(TaskbarError::WindowsApi {
                 function: "GetWindowRect",
@@ -621,9 +619,8 @@ impl OverlayWindow {
         }
 
         let tray_name = wide("TrayNotifyWnd");
-        let tray_hwnd = unsafe {
-            FindWindowExW(self.taskbar_hwnd, 0, tray_name.as_ptr(), std::ptr::null())
-        };
+        let tray_hwnd =
+            unsafe { FindWindowExW(self.taskbar_hwnd, 0, tray_name.as_ptr(), std::ptr::null()) };
         let mut notification_rect = taskbar_rect;
         if tray_hwnd != 0 {
             unsafe { GetWindowRect(tray_hwnd, &mut notification_rect) };
@@ -652,7 +649,12 @@ impl OverlayWindow {
             hwnd: 0,
             callback_message: 0,
             edge: 0,
-            rect: WinRect { left: 0, top: 0, right: 0, bottom: 0 },
+            rect: WinRect {
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+            },
             lparam: 0,
         };
         let state = unsafe { SHAppBarMessage(ABM_GETSTATE, &mut appbar) };
@@ -709,31 +711,75 @@ mod tests {
     #[test]
     fn places_overlay_on_bottom_taskbar_at_100_percent_dpi() {
         let geometry = TaskbarGeometry {
-            taskbar: Rect { left: 1920, top: 1040, right: 3840, bottom: 1080 },
-            notification_area: Rect { left: 3480, top: 1040, right: 3840, bottom: 1080 },
+            taskbar: Rect {
+                left: 1920,
+                top: 1040,
+                right: 3840,
+                bottom: 1080,
+            },
+            notification_area: Rect {
+                left: 3480,
+                top: 1040,
+                right: 3840,
+                bottom: 1080,
+            },
             dpi: 96,
         };
-        let overlay = calculate_overlay_rect(&geometry, Size { width: 180, height: 32 });
+        let overlay = calculate_overlay_rect(
+            &geometry,
+            Size {
+                width: 180,
+                height: 32,
+            },
+        );
         assert_eq!(overlay.left, 3300);
         assert_eq!(overlay.right, 3480);
         assert_eq!(overlay.top, 1044);
         assert_eq!(overlay.bottom, 1076);
-        assert_overlay_is_beside_notification_area(geometry, Size { width: 180, height: 32 });
+        assert_overlay_is_beside_notification_area(
+            geometry,
+            Size {
+                width: 180,
+                height: 32,
+            },
+        );
     }
 
     #[test]
     fn places_overlay_on_bottom_taskbar_at_150_percent_dpi() {
         let geometry = TaskbarGeometry {
-            taskbar: Rect { left: -1920, top: 1040, right: 0, bottom: 1080 },
-            notification_area: Rect { left: -360, top: 1040, right: 0, bottom: 1080 },
+            taskbar: Rect {
+                left: -1920,
+                top: 1040,
+                right: 0,
+                bottom: 1080,
+            },
+            notification_area: Rect {
+                left: -360,
+                top: 1040,
+                right: 0,
+                bottom: 1080,
+            },
             dpi: 144,
         };
-        let overlay = calculate_overlay_rect(&geometry, Size { width: 180, height: 32 });
+        let overlay = calculate_overlay_rect(
+            &geometry,
+            Size {
+                width: 180,
+                height: 32,
+            },
+        );
         assert_eq!(overlay.left, -630);
         assert_eq!(overlay.right, -360);
         assert_eq!(overlay.top, 1040);
         assert_eq!(overlay.bottom, 1080);
-        assert_overlay_is_beside_notification_area(geometry, Size { width: 180, height: 32 });
+        assert_overlay_is_beside_notification_area(
+            geometry,
+            Size {
+                width: 180,
+                height: 32,
+            },
+        );
     }
 
     #[test]
@@ -775,17 +821,35 @@ mod tests {
 
     #[test]
     fn formats_download_and_upload_on_separate_lines() {
-        assert_eq!(format_overlay_rates("1.5 MB/s", "256 KB/s"), ("↓ 1.5 MB/s".to_string(), "↑ 256 KB/s".to_string()));
+        assert_eq!(
+            format_overlay_rates("1.5 MB/s", "256 KB/s"),
+            ("↓ 1.5 MB/s".to_string(), "↑ 256 KB/s".to_string())
+        );
     }
 
     #[test]
     fn unavailable_overlay_rates_keep_direction_arrows() {
-        assert_eq!(format_overlay_rates("--", "--"), ("↓ --".to_string(), "↑ --".to_string()));
+        assert_eq!(
+            format_overlay_rates("--", "--"),
+            ("↓ --".to_string(), "↑ --".to_string())
+        );
     }
 
     #[test]
     fn overlay_size_is_tall_enough_for_two_lines() {
-        assert_eq!(overlay_size(96), Size { width: 180, height: 32 });
-        assert_eq!(overlay_size(144), Size { width: 180, height: 32 });
+        assert_eq!(
+            overlay_size(96),
+            Size {
+                width: 180,
+                height: 32
+            }
+        );
+        assert_eq!(
+            overlay_size(144),
+            Size {
+                width: 180,
+                height: 32
+            }
+        );
     }
 }

@@ -29,8 +29,7 @@ pub fn read_default_route_counters() -> Result<CounterSnapshot, NetworkError> {
         (AddressFamily::Ipv6, AF_INET6),
     ] {
         let mut route_table: *mut MIB_IPFORWARD_TABLE2 = ptr::null_mut();
-        let route_result =
-            unsafe { GetIpForwardTable2(win_family, (&raw mut route_table).cast()) };
+        let route_result = unsafe { GetIpForwardTable2(win_family, (&raw mut route_table).cast()) };
         if route_result != WIN32_ERROR(0) {
             return Err(api_error("GetIpForwardTable2", route_result));
         }
@@ -83,8 +82,7 @@ pub fn read_default_route_counters() -> Result<CounterSnapshot, NetworkError> {
     } else {
         unsafe {
             let table = &*interface_table;
-            let rows =
-                std::slice::from_raw_parts(table.Table.as_ptr(), table.NumEntries as usize);
+            let rows = std::slice::from_raw_parts(table.Table.as_ptr(), table.NumEntries as usize);
 
             for candidate in &mut candidates {
                 if let Some(row) = rows
