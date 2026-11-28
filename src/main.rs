@@ -5,7 +5,7 @@ use tm::{
     network::calculate_rate,
     settings::{load_speed_unit, save_speed_unit},
     taskbar::{taskbar_sync_interval_ms, OverlayWindow},
-    tray::{TrayIcon, WM_TRAY_CONTEXT_MENU},
+    tray::{TrayAction, TrayIcon, WM_TRAY_CONTEXT_MENU},
     windows_network::read_default_route_counters,
 };
 
@@ -87,21 +87,25 @@ fn main() {
             }
             if message.message == WM_TRAY_CONTEXT_MENU {
                 if let Some(tray) = tray.as_ref() {
-                    if let Some(unit) = tray.show_context_menu(current_unit) {
-                        current_unit = unit;
-                        if let Err(error) = save_speed_unit(current_unit) {
-                            debug(&format!("tm: speed unit save failed: {error:?}"));
-                        }
-                        if let Some(window) = overlay.as_mut() {
-                            if let Some((download, upload)) = latest_rates {
-                                window.set_rates(
-                                    &format_rate_with_unit(download, current_unit),
-                                    &format_rate_with_unit(upload, current_unit),
-                                );
-                            } else {
-                                window.set_rates("--", "--");
+                    match tray.show_context_menu(current_unit) {
+                        Some(TrayAction::Exit) => return,
+                        Some(TrayAction::SelectSpeedUnit(unit)) => {
+                            current_unit = unit;
+                            if let Err(error) = save_speed_unit(current_unit) {
+                                debug(&format!("tm: speed unit save failed: {error:?}"));
+                            }
+                            if let Some(window) = overlay.as_mut() {
+                                if let Some((download, upload)) = latest_rates {
+                                    window.set_rates(
+                                        &format_rate_with_unit(download, current_unit),
+                                        &format_rate_with_unit(upload, current_unit),
+                                    );
+                                } else {
+                                    window.set_rates("--", "--");
+                                }
                             }
                         }
+                        None => {}
                     }
                 }
                 continue;

@@ -9,8 +9,8 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
     GetCursorPos, LoadIconW, PostMessageW, RegisterClassW, SetForegroundWindow, TrackPopupMenu,
-    IDI_APPLICATION, MF_CHECKED, MF_STRING, TPM_RETURNCMD, TPM_RIGHTBUTTON, WINDOW_EX_STYLE,
-    WINDOW_STYLE, WNDCLASSW,
+    IDI_APPLICATION, MF_CHECKED, MF_SEPARATOR, MF_STRING, TPM_RETURNCMD, TPM_RIGHTBUTTON,
+    WINDOW_EX_STYLE, WINDOW_STYLE, WNDCLASSW,
 };
 
 const WM_APP: u32 = 0x8000;
@@ -18,6 +18,7 @@ const WM_TRAY_CALLBACK: u32 = WM_APP + 2;
 pub const WM_TRAY_CONTEXT_MENU: u32 = WM_APP + 1;
 const TRAY_ICON_ID: u32 = 1;
 const MENU_COMMAND_FIRST: u32 = 1000;
+const MENU_COMMAND_EXIT: u32 = MENU_COMMAND_FIRST + UNITS.len() as u32;
 const UNITS: [SpeedUnit; 7] = [
     SpeedUnit::Auto,
     SpeedUnit::Kilobyte,
@@ -29,6 +30,12 @@ const UNITS: [SpeedUnit; 7] = [
 ];
 
 pub type TrayError = Error;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TrayAction {
+    SelectSpeedUnit(SpeedUnit),
+    Exit,
+}
 
 pub struct TrayIcon {
     window: HWND,
@@ -95,7 +102,7 @@ impl TrayIcon {
         })
     }
 
-    pub fn show_context_menu(&self, current: SpeedUnit) -> Option<SpeedUnit> {
+    pub fn show_context_menu(&self, current: SpeedUnit) -> Option<TrayAction> {
         let menu = match unsafe { CreatePopupMenu() } {
             Ok(menu) => menu,
             Err(error) => {
@@ -121,7 +128,7 @@ impl TrayIcon {
         &self,
         menu: windows::Win32::UI::WindowsAndMessaging::HMENU,
         current: SpeedUnit,
-    ) -> Result<Option<SpeedUnit>, Error> {
+    ) -> Result<Option<TrayAction>, Error> {
         for (index, unit) in UNITS.iter().copied().enumerate() {
             let label = unit
                 .label()
@@ -140,6 +147,10 @@ impl TrayIcon {
                     PCWSTR(label.as_ptr()),
                 )?;
             }
+        }
+        unsafe {
+            AppendMenuW(menu, MF_SEPARATOR, 0, w!(""))?;
+            AppendMenuW(menu, MF_STRING, MENU_COMMAND_EXIT as usize, w!("Exit"))?;
         }
 
         let mut position = POINT::default();
@@ -163,7 +174,7 @@ impl TrayIcon {
         if let Err(error) = unsafe { PostMessageW(Some(self.window), 0, WPARAM(0), LPARAM(0)) } {
             log_error("closing tray menu", &error);
         }
-        Ok(unit_from_menu_command(command.0 as u32))
+        Ok(tray_action_from_menu_command(command.0 as u32))
     }
 }
 
@@ -182,6 +193,14 @@ impl Drop for TrayIcon {
 pub fn unit_from_menu_command(id: u32) -> Option<SpeedUnit> {
     id.checked_sub(MENU_COMMAND_FIRST)
         .and_then(|index| UNITS.get(index as usize).copied())
+}
+
+fn tray_action_from_menu_command(id: u32) -> Option<TrayAction> {
+    if id == MENU_COMMAND_EXIT {
+        Some(TrayAction::Exit)
+    } else {
+        unit_from_menu_command(id).map(TrayAction::SelectSpeedUnit)
+    }
 }
 
 unsafe extern "system" fn tray_window_proc(
@@ -235,5 +254,11 @@ mod tests {
         }
         assert_eq!(unit_from_menu_command(999), None);
         assert_eq!(unit_from_menu_command(1007), None);
+    }
+
+    #[test]
+    fn maps_exit_menu_command_to_exit_action() {
+        assert_eq!(tray_action_from_menu_command(1007), Some(TrayAction::Exit));
+        assert_eq!(tray_action_from_menu_command(1008), None);
     }
 }
