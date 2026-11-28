@@ -237,6 +237,7 @@ const AC_SRC_OVER: u8 = 0;
 const AC_SRC_ALPHA: u8 = 1;
 // Keep transparent gaps in the overlay's hit-test region.
 const MIN_HIT_TEST_ALPHA: u8 = 1;
+const NOTIFICATION_AREA_GAP: i32 = 8;
 const DT_SINGLELINE: u32 = 0x20;
 const DT_VCENTER: u32 = 0x4;
 const DT_RIGHT: u32 = 0x2;
@@ -267,8 +268,9 @@ pub fn calculate_overlay_rect(geometry: &TaskbarGeometry, size: Size) -> Rect {
     width = width.min(geometry.taskbar.right - geometry.taskbar.left);
     height = height.min(geometry.taskbar.bottom - geometry.taskbar.top);
 
-    let mut left = geometry.notification_area.left - width;
-    left = left.clamp(geometry.taskbar.left, geometry.taskbar.right - width);
+    let gap = ((NOTIFICATION_AREA_GAP as f64 * scale).round() as i32).max(1);
+    let right = (geometry.notification_area.left - gap).min(geometry.taskbar.right);
+    let left = (right - width).max(geometry.taskbar.left);
     let top =
         geometry.taskbar.top + ((geometry.taskbar.bottom - geometry.taskbar.top - height) / 2);
 

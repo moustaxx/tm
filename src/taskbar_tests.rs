@@ -35,8 +35,8 @@ fn places_overlay_on_bottom_taskbar_at_100_percent_dpi() {
             height: 32,
         },
     );
-    assert_eq!(overlay.left, 3300);
-    assert_eq!(overlay.right, 3480);
+    assert_eq!(overlay.left, 3292);
+    assert_eq!(overlay.right, 3472);
     assert_eq!(overlay.top, 1044);
     assert_eq!(overlay.bottom, 1076);
     assert_overlay_is_beside_notification_area(
@@ -72,8 +72,8 @@ fn places_overlay_on_bottom_taskbar_at_150_percent_dpi() {
             height: 32,
         },
     );
-    assert_eq!(overlay.left, -630);
-    assert_eq!(overlay.right, -360);
+    assert_eq!(overlay.left, -642);
+    assert_eq!(overlay.right, -372);
     assert_eq!(overlay.top, 1040);
     assert_eq!(overlay.bottom, 1080);
     assert_overlay_is_beside_notification_area(
