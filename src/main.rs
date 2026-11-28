@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 use tm::{
     display::format_rate,
     network::calculate_rate,
-    taskbar::OverlayWindow,
+    taskbar::{OverlayWindow, taskbar_sync_interval_ms},
     windows_network::read_default_route_counters,
 };
 
@@ -108,7 +108,9 @@ fn main() {
             }
         }
 
-        if last_taskbar_sync.elapsed() >= Duration::from_millis(250) {
+        if last_taskbar_sync.elapsed()
+            >= Duration::from_millis(taskbar_sync_interval_ms())
+        {
             last_taskbar_sync = Instant::now();
             if let Some(window) = overlay.as_mut() {
                 if let Err(error) = window.sync_taskbar() {

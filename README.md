@@ -19,7 +19,7 @@ Run `target\release\tm.exe`. It does not request administrator elevation.
 - Default IPv4 and IPv6 routes are used to select the active interfaces automatically.
 - Interface and counter resets clear the rate baseline rather than showing a false spike.
 - Sampling or Windows API failures show `--` instead of pretending that traffic is zero.
-- The overlay synchronizes with the primary taskbar every 250 ms and follows taskbar and
+- The overlay synchronizes with the primary taskbar about every 16 ms and follows taskbar and
   notification-area geometry.
 - It hides with the taskbar when auto-hide is enabled and retries taskbar discovery after
   Explorer restarts.

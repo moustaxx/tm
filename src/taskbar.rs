@@ -108,6 +108,7 @@ unsafe extern "system" {
     fn DeleteObject(object: isize) -> i32;
     fn SetBkMode(hdc: isize, mode: i32) -> i32;
     fn SetTextColor(hdc: isize, color: u32) -> u32;
+    fn SetLayeredWindowAttributes(hwnd: isize, key: u32, alpha: u8, flags: u32) -> i32;
     fn DrawTextW(hdc: isize, text: *const u16, length: i32, rect: *mut WinRect, format: u32) -> i32;
     fn GetWindowTextLengthW(hwnd: isize) -> i32;
     fn GetWindowTextW(hwnd: isize, text: *mut u16, max_count: i32) -> i32;
@@ -145,6 +146,8 @@ const WS_EX_TOOLWINDOW: u32 = 0x00000080;
 const WS_EX_TRANSPARENT: u32 = 0x20;
 const WS_EX_NOACTIVATE: u32 = 0x08000000;
 const WS_EX_TOPMOST: u32 = 0x00000008;
+const WS_EX_LAYERED: u32 = 0x00080000;
+const LWA_COLORKEY: u32 = 0x00000001;
 const HWND_TOPMOST: isize = -1;
 const DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2: isize = -4;
 const ABM_GETSTATE: u32 = 4;
@@ -190,9 +193,17 @@ pub fn should_show_overlay(
 
 pub fn overlay_window_flags() -> (u32, isize) {
     (
-        WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOPMOST,
+        WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_LAYERED,
         HWND_TOPMOST,
     )
+}
+
+pub fn transparent_background_color_key() -> u32 {
+    0x00ff00ff
+}
+
+pub fn taskbar_sync_interval_ms() -> u64 {
+    16
 }
 
 unsafe extern "system" fn overlay_wnd_proc(
@@ -208,7 +219,7 @@ unsafe extern "system" fn overlay_wnd_proc(
             let paint = paint.assume_init();
             let mut client = WinRect { left: 0, top: 0, right: 0, bottom: 0 };
             GetClientRect(hwnd, &mut client);
-            let brush = CreateSolidBrush(0x00191919);
+            let brush = CreateSolidBrush(transparent_background_color_key());
             FillRect(hdc, &client, brush);
             DeleteObject(brush);
             SetBkMode(hdc, TRANSPARENT);
@@ -274,6 +285,14 @@ impl OverlayWindow {
                 function: "CreateWindowExW",
                 code: std::io::Error::last_os_error().raw_os_error().unwrap_or(0) as u32,
             });
+        }
+        unsafe {
+            SetLayeredWindowAttributes(
+                hwnd,
+                transparent_background_color_key(),
+                255,
+                LWA_COLORKEY,
+            );
         }
 
         let mut window = Self { hwnd, taskbar_hwnd };
@@ -439,5 +458,17 @@ mod tests {
         assert_ne!(extended_style & WS_EX_NOACTIVATE, 0);
         assert_ne!(extended_style & WS_EX_TRANSPARENT, 0);
         assert_eq!(insert_after, HWND_TOPMOST);
+    }
+
+    #[test]
+    fn overlay_window_is_layered_for_visual_transparency() {
+        let (extended_style, _) = overlay_window_flags();
+        assert_ne!(extended_style & WS_EX_LAYERED, 0);
+        assert_eq!(transparent_background_color_key(), 0x00ff00ff);
+    }
+
+    #[test]
+    fn taskbar_sync_refreshes_at_high_refresh_rate() {
+        assert_eq!(taskbar_sync_interval_ms(), 16);
     }
 }
