@@ -53,6 +53,47 @@ struct PaintStruct {
 }
 
 #[repr(C)]
+struct BitmapInfoHeader {
+    size: u32,
+    width: i32,
+    height: i32,
+    planes: u16,
+    bit_count: u16,
+    compression: u32,
+    size_image: u32,
+    x_pels_per_meter: i32,
+    y_pels_per_meter: i32,
+    colors_used: u32,
+    colors_important: u32,
+}
+
+#[repr(C)]
+struct BitmapInfo {
+    header: BitmapInfoHeader,
+    colors: [u32; 1],
+}
+
+#[repr(C)]
+struct WinPoint {
+    x: i32,
+    y: i32,
+}
+
+#[repr(C)]
+struct WinSize {
+    width: i32,
+    height: i32,
+}
+
+#[repr(C)]
+struct BlendFunction {
+    operation: u8,
+    flags: u8,
+    source_constant_alpha: u8,
+    alpha_format: u8,
+}
+
+#[repr(C)]
 struct WndClassExW {
     size: u32,
     style: u32,
@@ -107,12 +148,9 @@ unsafe extern "system" {
     fn GetClientRect(hwnd: isize, rect: *mut WinRect) -> i32;
     fn BeginPaint(hwnd: isize, paint: *mut PaintStruct) -> isize;
     fn EndPaint(hwnd: isize, paint: *const PaintStruct) -> i32;
-    fn FillRect(hdc: isize, rect: *const WinRect, brush: isize) -> i32;
-    fn CreateSolidBrush(color: u32) -> isize;
     fn DeleteObject(object: isize) -> i32;
     fn SetBkMode(hdc: isize, mode: i32) -> i32;
     fn SetTextColor(hdc: isize, color: u32) -> u32;
-    fn SetLayeredWindowAttributes(hwnd: isize, key: u32, alpha: u8, flags: u32) -> i32;
     fn DrawTextW(hdc: isize, text: *const u16, length: i32, rect: *mut WinRect, format: u32) -> i32;
     fn GetWindowTextLengthW(hwnd: isize) -> i32;
     fn GetWindowTextW(hwnd: isize, text: *mut u16, max_count: i32) -> i32;
@@ -129,6 +167,19 @@ unsafe extern "system" {
     ) -> i32;
     fn GetModuleHandleW(name: *const u16) -> isize;
     fn SetProcessDpiAwarenessContext(context: isize) -> i32;
+    fn GetDC(hwnd: isize) -> isize;
+    fn ReleaseDC(hwnd: isize, hdc: isize) -> i32;
+    fn UpdateLayeredWindow(
+        hwnd: isize,
+        destination_dc: isize,
+        destination: *const WinPoint,
+        size: *const WinSize,
+        source_dc: isize,
+        source: *const WinPoint,
+        color_key: u32,
+        blend: *const BlendFunction,
+        flags: u32,
+    ) -> i32;
 }
 
 #[link(name = "kernel32")]
@@ -155,6 +206,17 @@ unsafe extern "system" {
         face_name: *const u16,
     ) -> isize;
     fn SelectObject(hdc: isize, object: isize) -> isize;
+    fn CreateCompatibleDC(hdc: isize) -> isize;
+    fn DeleteDC(hdc: isize) -> i32;
+    fn CreateDIBSection(
+        hdc: isize,
+        info: *const BitmapInfo,
+        usage: u32,
+        bits: *mut *mut c_void,
+        section: isize,
+        offset: u32,
+    ) -> isize;
+    fn GdiFlush() -> i32;
 }
 
 #[link(name = "shell32")]
@@ -165,6 +227,13 @@ unsafe extern "system" {
 const WM_PAINT: u32 = 15;
 const WM_RBUTTONUP: u32 = 0x0205;
 pub const WM_OVERLAY_CONTEXT_MENU: u32 = 0x8001;
+const DIB_RGB_COLORS: u32 = 0;
+const BI_RGB: u32 = 0;
+const ULW_ALPHA: u32 = 0x2;
+const AC_SRC_OVER: u8 = 0;
+const AC_SRC_ALPHA: u8 = 1;
+// Keep transparent gaps in the overlay's hit-test region.
+const MIN_HIT_TEST_ALPHA: u8 = 1;
 const DT_SINGLELINE: u32 = 0x20;
 const DT_VCENTER: u32 = 0x4;
 const DT_RIGHT: u32 = 0x2;
@@ -180,7 +249,6 @@ const WS_EX_TRANSPARENT: u32 = 0x20;
 const WS_EX_NOACTIVATE: u32 = 0x08000000;
 const WS_EX_TOPMOST: u32 = 0x00000008;
 const WS_EX_LAYERED: u32 = 0x00080000;
-const LWA_COLORKEY: u32 = 0x00000001;
 const HWND_TOPMOST: isize = -1;
 const DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2: isize = -4;
 const ABM_GETSTATE: u32 = 4;
@@ -231,8 +299,17 @@ pub fn overlay_window_flags() -> (u32, isize) {
     )
 }
 
-pub fn transparent_background_color_key() -> u32 {
-    0x00ff00ff
+fn make_layered_pixels_hittable(pixels: &mut [u8]) {
+    for pixel in pixels.chunks_exact_mut(4) {
+        let alpha = pixel[0]
+            .max(pixel[1])
+            .max(pixel[2])
+            .max(MIN_HIT_TEST_ALPHA);
+        pixel[0] = alpha;
+        pixel[1] = alpha;
+        pixel[2] = alpha;
+        pixel[3] = alpha;
+    }
 }
 
 pub fn taskbar_sync_interval_ms() -> u64 {
@@ -265,70 +342,194 @@ unsafe extern "system" fn overlay_wnd_proc(
             }
             0
         }
-        WM_PAINT => unsafe {
-            let mut paint = std::mem::MaybeUninit::<PaintStruct>::zeroed();
-            let hdc = BeginPaint(hwnd, paint.as_mut_ptr());
-            let paint = paint.assume_init();
-            let mut client = WinRect { left: 0, top: 0, right: 0, bottom: 0 };
-            GetClientRect(hwnd, &mut client);
-            let brush = CreateSolidBrush(transparent_background_color_key());
-            FillRect(hdc, &client, brush);
-            DeleteObject(brush);
-            SetBkMode(hdc, TRANSPARENT);
-            SetTextColor(hdc, 0x00ffffff);
-            let length = GetWindowTextLengthW(hwnd);
-            let mut text = vec![0u16; (length + 1) as usize];
-            GetWindowTextW(hwnd, text.as_mut_ptr(), length + 1);
-            let full_text = String::from_utf16_lossy(&text[..length as usize]);
-            let mut lines = full_text.split('\n');
-            let font_height =
-                -((12.0 * (GetDpiForWindow(hwnd) as f64 / 96.0)).round() as i32);
-            let font_name = wide("Segoe UI");
-            let font = CreateFontW(
-                font_height,
-                0,
-                0,
-                0,
-                400,
-                0,
-                0,
-                0,
-                1,
-                0,
-                0,
-                5,
-                0,
-                font_name.as_ptr(),
-            );
-            let old_font = SelectObject(hdc, font);
-            let line_height = (client.bottom - client.top) / 2;
-            let mut download_rect = WinRect {
-                left: client.left,
-                top: client.top,
-                right: client.right,
-                bottom: client.top + line_height,
-            };
-            let mut upload_rect = WinRect {
-                left: client.left,
-                top: client.top + line_height,
-                right: client.right,
-                bottom: client.bottom,
-            };
-            if let Some(download) = lines.next() {
-                let download_text = wide(download);
-                DrawTextW(hdc, download_text.as_ptr(), download_text.len() as i32 - 1, &mut download_rect, DT_SINGLELINE | DT_VCENTER | DT_RIGHT);
-            }
-            if let Some(upload) = lines.next() {
-                let upload_text = wide(upload);
-                DrawTextW(hdc, upload_text.as_ptr(), upload_text.len() as i32 - 1, &mut upload_rect, DT_SINGLELINE | DT_VCENTER | DT_RIGHT);
-            }
-            SelectObject(hdc, old_font);
-            DeleteObject(font);
-            EndPaint(hwnd, &paint);
+        WM_PAINT => {
+            paint_overlay(hwnd);
             0
-        },
+        }
         _ => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
     }
+}
+
+fn paint_overlay(hwnd: isize) {
+    unsafe {
+        let mut paint = std::mem::MaybeUninit::<PaintStruct>::zeroed();
+        let paint_hdc = BeginPaint(hwnd, paint.as_mut_ptr());
+        if paint_hdc == 0 {
+            log_last_win32_error("BeginPaint");
+            return;
+        }
+        let paint = paint.assume_init();
+        let mut client = WinRect {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        };
+        if GetClientRect(hwnd, &mut client) == 0 {
+            log_last_win32_error("GetClientRect");
+            EndPaint(hwnd, &paint);
+            return;
+        }
+
+        let width = client.right - client.left;
+        let height = client.bottom - client.top;
+        if width <= 0 || height <= 0 {
+            EndPaint(hwnd, &paint);
+            return;
+        }
+
+        let screen_dc = GetDC(0);
+        if screen_dc == 0 {
+            log_last_win32_error("GetDC");
+            EndPaint(hwnd, &paint);
+            return;
+        }
+        let memory_dc = CreateCompatibleDC(screen_dc);
+        if memory_dc == 0 {
+            log_last_win32_error("CreateCompatibleDC");
+            ReleaseDC(0, screen_dc);
+            EndPaint(hwnd, &paint);
+            return;
+        }
+
+        let bitmap_info = BitmapInfo {
+            header: BitmapInfoHeader {
+                size: std::mem::size_of::<BitmapInfoHeader>() as u32,
+                width,
+                height: -height,
+                planes: 1,
+                bit_count: 32,
+                compression: BI_RGB,
+                size_image: 0,
+                x_pels_per_meter: 0,
+                y_pels_per_meter: 0,
+                colors_used: 0,
+                colors_important: 0,
+            },
+            colors: [0],
+        };
+        let mut bits = std::ptr::null_mut();
+        let bitmap = CreateDIBSection(screen_dc, &bitmap_info, DIB_RGB_COLORS, &mut bits, 0, 0);
+        if bitmap == 0 || bits.is_null() {
+            log_last_win32_error("CreateDIBSection");
+            DeleteDC(memory_dc);
+            ReleaseDC(0, screen_dc);
+            EndPaint(hwnd, &paint);
+            return;
+        }
+
+        let old_bitmap = SelectObject(memory_dc, bitmap);
+        let pixel_count = (width as usize) * (height as usize);
+        let pixels = std::slice::from_raw_parts_mut(bits.cast::<u8>(), pixel_count * 4);
+        pixels.fill(0);
+
+        SetBkMode(memory_dc, TRANSPARENT);
+        SetTextColor(memory_dc, 0x00ffffff);
+        let length = GetWindowTextLengthW(hwnd);
+        let mut text = vec![0u16; (length + 1) as usize];
+        GetWindowTextW(hwnd, text.as_mut_ptr(), length + 1);
+        let full_text = String::from_utf16_lossy(&text[..length as usize]);
+        let mut lines = full_text.split('\n');
+        let font_height = -((12.0 * (GetDpiForWindow(hwnd) as f64 / 96.0)).round() as i32);
+        let font_name = wide("Segoe UI");
+        let font = CreateFontW(
+            font_height,
+            0,
+            0,
+            0,
+            400,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            4,
+            0,
+            font_name.as_ptr(),
+        );
+        let old_font = SelectObject(memory_dc, font);
+        let line_height = height / 2;
+        let mut download_rect = WinRect {
+            left: 0,
+            top: 0,
+            right: width,
+            bottom: line_height,
+        };
+        let mut upload_rect = WinRect {
+            left: 0,
+            top: line_height,
+            right: width,
+            bottom: height,
+        };
+        if let Some(download) = lines.next() {
+            let download_text = wide(download);
+            DrawTextW(
+                memory_dc,
+                download_text.as_ptr(),
+                download_text.len() as i32 - 1,
+                &mut download_rect,
+                DT_SINGLELINE | DT_VCENTER | DT_RIGHT,
+            );
+        }
+        if let Some(upload) = lines.next() {
+            let upload_text = wide(upload);
+            DrawTextW(
+                memory_dc,
+                upload_text.as_ptr(),
+                upload_text.len() as i32 - 1,
+                &mut upload_rect,
+                DT_SINGLELINE | DT_VCENTER | DT_RIGHT,
+            );
+        }
+        SelectObject(memory_dc, old_font);
+        DeleteObject(font);
+        if GdiFlush() == 0 {
+            log_last_win32_error("GdiFlush");
+            SelectObject(memory_dc, old_bitmap);
+            DeleteObject(bitmap);
+            DeleteDC(memory_dc);
+            ReleaseDC(0, screen_dc);
+            EndPaint(hwnd, &paint);
+            return;
+        }
+        make_layered_pixels_hittable(pixels);
+
+        let size = WinSize { width, height };
+        let source = WinPoint { x: 0, y: 0 };
+        let blend = BlendFunction {
+            operation: AC_SRC_OVER,
+            flags: 0,
+            source_constant_alpha: 255,
+            alpha_format: AC_SRC_ALPHA,
+        };
+        if UpdateLayeredWindow(
+            hwnd,
+            screen_dc,
+            std::ptr::null(),
+            &size,
+            memory_dc,
+            &source,
+            0,
+            &blend,
+            ULW_ALPHA,
+        ) == 0
+        {
+            log_last_win32_error("UpdateLayeredWindow");
+        }
+
+        SelectObject(memory_dc, old_bitmap);
+        DeleteObject(bitmap);
+        DeleteDC(memory_dc);
+        ReleaseDC(0, screen_dc);
+        EndPaint(hwnd, &paint);
+    }
+}
+
+fn log_last_win32_error(function: &str) {
+    let error = std::io::Error::last_os_error();
+    let text = wide(&format!("tm: {function} failed: {error:?}"));
+    unsafe { OutputDebugStringW(text.as_ptr()) };
 }
 
 pub struct OverlayWindow {
@@ -382,15 +583,6 @@ impl OverlayWindow {
                 code: std::io::Error::last_os_error().raw_os_error().unwrap_or(0) as u32,
             });
         }
-        unsafe {
-            SetLayeredWindowAttributes(
-                hwnd,
-                transparent_background_color_key(),
-                255,
-                LWA_COLORKEY,
-            );
-        }
-
         let mut window = Self { hwnd, taskbar_hwnd };
         window.sync_taskbar()?;
         Ok(window)
@@ -565,7 +757,15 @@ mod tests {
     fn overlay_window_is_layered_for_visual_transparency() {
         let (extended_style, _) = overlay_window_flags();
         assert_ne!(extended_style & WS_EX_LAYERED, 0);
-        assert_eq!(transparent_background_color_key(), 0x00ff00ff);
+    }
+
+    #[test]
+    fn layered_overlay_alpha_keeps_background_pixels_hittable() {
+        let mut pixels = [0, 0, 0, 0, 64, 64, 64, 0, 255, 255, 255, 0];
+
+        make_layered_pixels_hittable(&mut pixels);
+
+        assert_eq!(pixels, [1, 1, 1, 1, 64, 64, 64, 64, 255, 255, 255, 255]);
     }
 
     #[test]
