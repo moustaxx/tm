@@ -1,9 +1,11 @@
 use std::thread;
 use std::time::{Duration, Instant};
 use tm::{
-    display::format_rate,
+    display::{format_rate_with_unit, SpeedUnit},
     network::calculate_rate,
-    taskbar::{OverlayWindow, taskbar_sync_interval_ms},
+    settings::{load_speed_unit, save_speed_unit},
+    taskbar::{taskbar_sync_interval_ms, OverlayWindow},
+    tray::{TrayIcon, WM_TRAY_CONTEXT_MENU},
     windows_network::read_default_route_counters,
 };
 
@@ -50,6 +52,20 @@ fn debug(message: &str) {
 }
 
 fn main() {
+    let mut current_unit = match load_speed_unit() {
+        Ok(unit) => unit,
+        Err(error) => {
+            debug(&format!("tm: speed unit load failed: {error:?}"));
+            SpeedUnit::Auto
+        }
+    };
+    let tray = match TrayIcon::create() {
+        Ok(tray) => Some(tray),
+        Err(error) => {
+            debug(&format!("tm: tray creation failed: {error:?}"));
+            None
+        }
+    };
     let mut overlay = match OverlayWindow::create() {
         Ok(window) => Some(window),
         Err(error) => {
@@ -58,6 +74,7 @@ fn main() {
         }
     };
     let mut previous = None;
+    let mut latest_rates: Option<(f64, f64)> = None;
     let mut last_sample = Instant::now();
     let mut last_taskbar_sync = Instant::now();
 
@@ -67,6 +84,27 @@ fn main() {
             let message = unsafe { message.assume_init_read() };
             if message.message == WM_QUIT {
                 return;
+            }
+            if message.message == WM_TRAY_CONTEXT_MENU {
+                if let Some(tray) = tray.as_ref() {
+                    if let Some(unit) = tray.show_context_menu(current_unit) {
+                        current_unit = unit;
+                        if let Err(error) = save_speed_unit(current_unit) {
+                            debug(&format!("tm: speed unit save failed: {error:?}"));
+                        }
+                        if let Some(window) = overlay.as_mut() {
+                            if let Some((download, upload)) = latest_rates {
+                                window.set_rates(
+                                    &format_rate_with_unit(download, current_unit),
+                                    &format_rate_with_unit(upload, current_unit),
+                                );
+                            } else {
+                                window.set_rates("--", "--");
+                            }
+                        }
+                    }
+                }
+                continue;
             }
             unsafe {
                 TranslateMessage(&message);
@@ -82,15 +120,26 @@ fn main() {
                 Ok(current) => {
                     match calculate_rate(previous.as_ref(), &current, elapsed) {
                         Ok(rate) => {
+                            latest_rates = Some((
+                                rate.download_bytes_per_second,
+                                rate.upload_bytes_per_second,
+                            ));
                             if let Some(window) = overlay.as_mut() {
                                 window.set_rates(
-                                    &format_rate(rate.download_bytes_per_second),
-                                    &format_rate(rate.upload_bytes_per_second),
+                                    &format_rate_with_unit(
+                                        rate.download_bytes_per_second,
+                                        current_unit,
+                                    ),
+                                    &format_rate_with_unit(
+                                        rate.upload_bytes_per_second,
+                                        current_unit,
+                                    ),
                                 );
                             }
                         }
                         Err(error) => {
                             debug(&format!("tm: network rate error: {error:?}"));
+                            latest_rates = None;
                             if let Some(window) = overlay.as_mut() {
                                 window.set_rates("--", "--");
                             }
@@ -101,6 +150,7 @@ fn main() {
                 Err(error) => {
                     debug(&format!("tm: network sample failed: {error:?}"));
                     previous = None;
+                    latest_rates = None;
                     if let Some(window) = overlay.as_mut() {
                         window.set_rates("--", "--");
                     }
