@@ -1,11 +1,11 @@
 use std::thread;
 use std::time::{Duration, Instant};
 use tm::{
+    context_menu::MenuAction,
     display::{format_rate_with_unit, SpeedUnit},
     network::calculate_rate,
     settings::{load_speed_unit, save_speed_unit},
-    taskbar::{taskbar_sync_interval_ms, OverlayWindow},
-    tray::{TrayAction, TrayIcon, WM_TRAY_CONTEXT_MENU},
+    taskbar::{taskbar_sync_interval_ms, OverlayWindow, WM_OVERLAY_CONTEXT_MENU},
     windows_network::read_default_route_counters,
 };
 
@@ -59,13 +59,6 @@ fn main() {
             SpeedUnit::Auto
         }
     };
-    let tray = match TrayIcon::create() {
-        Ok(tray) => Some(tray),
-        Err(error) => {
-            debug(&format!("tm: tray creation failed: {error:?}"));
-            None
-        }
-    };
     let mut overlay = match OverlayWindow::create() {
         Ok(window) => Some(window),
         Err(error) => {
@@ -85,24 +78,22 @@ fn main() {
             if message.message == WM_QUIT {
                 return;
             }
-            if message.message == WM_TRAY_CONTEXT_MENU {
-                if let Some(tray) = tray.as_ref() {
-                    match tray.show_context_menu(current_unit) {
-                        Some(TrayAction::Exit) => return,
-                        Some(TrayAction::SelectSpeedUnit(unit)) => {
+            if message.message == WM_OVERLAY_CONTEXT_MENU {
+                if let Some(window) = overlay.as_mut() {
+                    match window.show_context_menu(current_unit) {
+                        Some(MenuAction::Exit) => return,
+                        Some(MenuAction::SelectSpeedUnit(unit)) => {
                             current_unit = unit;
                             if let Err(error) = save_speed_unit(current_unit) {
                                 debug(&format!("tm: speed unit save failed: {error:?}"));
                             }
-                            if let Some(window) = overlay.as_mut() {
-                                if let Some((download, upload)) = latest_rates {
-                                    window.set_rates(
-                                        &format_rate_with_unit(download, current_unit),
-                                        &format_rate_with_unit(upload, current_unit),
-                                    );
-                                } else {
-                                    window.set_rates("--", "--");
-                                }
+                            if let Some((download, upload)) = latest_rates {
+                                window.set_rates(
+                                    &format_rate_with_unit(download, current_unit),
+                                    &format_rate_with_unit(upload, current_unit),
+                                );
+                            } else {
+                                window.set_rates("--", "--");
                             }
                         }
                         None => {}

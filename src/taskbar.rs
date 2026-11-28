@@ -1,4 +1,7 @@
+use crate::context_menu::{self, MenuAction};
+use crate::display::SpeedUnit;
 use std::ffi::c_void;
+use windows::Win32::Foundation::HWND;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Rect {
@@ -79,6 +82,7 @@ struct AppBarData {
 unsafe extern "system" {
     fn FindWindowW(class_name: *const u16, window_name: *const u16) -> isize;
     fn FindWindowExW(parent: isize, after: isize, class_name: *const u16, window_name: *const u16) -> isize;
+    fn PostMessageW(hwnd: isize, message: u32, wparam: usize, lparam: isize) -> i32;
     fn GetWindowRect(hwnd: isize, rect: *mut WinRect) -> i32;
     fn GetDpiForWindow(hwnd: isize) -> u32;
     fn IsWindow(hwnd: isize) -> i32;
@@ -127,6 +131,11 @@ unsafe extern "system" {
     fn SetProcessDpiAwarenessContext(context: isize) -> i32;
 }
 
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn OutputDebugStringW(text: *const u16);
+}
+
 #[link(name = "gdi32")]
 unsafe extern "system" {
     fn CreateFontW(
@@ -154,6 +163,8 @@ unsafe extern "system" {
 }
 
 const WM_PAINT: u32 = 15;
+const WM_RBUTTONUP: u32 = 0x0205;
+pub const WM_OVERLAY_CONTEXT_MENU: u32 = 0x8001;
 const DT_SINGLELINE: u32 = 0x20;
 const DT_VCENTER: u32 = 0x4;
 const DT_RIGHT: u32 = 0x2;
@@ -164,6 +175,7 @@ const SWP_NOACTIVATE: u32 = 0x10;
 const SWP_NOOWNERZORDER: u32 = 0x200;
 const WS_POPUP: u32 = 0x80000000;
 const WS_EX_TOOLWINDOW: u32 = 0x00000080;
+#[cfg(test)]
 const WS_EX_TRANSPARENT: u32 = 0x20;
 const WS_EX_NOACTIVATE: u32 = 0x08000000;
 const WS_EX_TOPMOST: u32 = 0x00000008;
@@ -214,7 +226,7 @@ pub fn should_show_overlay(
 
 pub fn overlay_window_flags() -> (u32, isize) {
     (
-        WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_LAYERED,
+        WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_LAYERED,
         HWND_TOPMOST,
     )
 }
@@ -245,6 +257,14 @@ unsafe extern "system" fn overlay_wnd_proc(
     lparam: isize,
 ) -> isize {
     match message {
+        WM_RBUTTONUP => {
+            if unsafe { PostMessageW(hwnd, WM_OVERLAY_CONTEXT_MENU, 0, 0) } == 0 {
+                let error = std::io::Error::last_os_error();
+                let text = wide(&format!("tm: posting overlay menu message failed: {error:?}"));
+                unsafe { OutputDebugStringW(text.as_ptr()) };
+            }
+            0
+        }
         WM_PAINT => unsafe {
             let mut paint = std::mem::MaybeUninit::<PaintStruct>::zeroed();
             let hdc = BeginPaint(hwnd, paint.as_mut_ptr());
@@ -383,6 +403,10 @@ impl OverlayWindow {
             SetWindowTextW(self.hwnd, title.as_ptr());
             InvalidateRect(self.hwnd, std::ptr::null(), 1);
         }
+    }
+
+    pub fn show_context_menu(&self, current: SpeedUnit) -> Option<MenuAction> {
+        context_menu::show_context_menu(HWND(self.hwnd as *mut c_void), current)
     }
 
     pub fn sync_taskbar(&mut self) -> Result<(), TaskbarError> {
@@ -533,7 +557,7 @@ mod tests {
         let (extended_style, insert_after) = overlay_window_flags();
         assert_ne!(extended_style & WS_EX_TOPMOST, 0);
         assert_ne!(extended_style & WS_EX_NOACTIVATE, 0);
-        assert_ne!(extended_style & WS_EX_TRANSPARENT, 0);
+        assert_eq!(extended_style & WS_EX_TRANSPARENT, 0);
         assert_eq!(insert_after, HWND_TOPMOST);
     }
 

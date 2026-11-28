@@ -23,9 +23,9 @@ Run `target\release\tm.exe`. It does not request administrator elevation.
   notification-area geometry.
 - Download and upload rates are shown on separate right-aligned lines with `↓` and `↑` arrows
   in Segoe UI.
-- Right-click the tray icon to choose `Auto`, `kB`, `kb`, `KiB`, `Kib`, `MB`, or `MiB`, or choose
-  `Exit` to close the program. The selected unit is saved under `%LOCALAPPDATA%\tm\speed-unit`
-  and restored when the app starts.
+- Right-click the visible overlay text to open its menu. Choose a unit from the `Units` submenu
+  or choose `Exit` to close the program. The selected unit is saved under
+  `%LOCALAPPDATA%\tm\speed-unit` and restored when the app starts.
 - It hides with the taskbar when auto-hide is enabled and retries taskbar discovery after
   Explorer restarts.
 
