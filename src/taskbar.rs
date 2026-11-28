@@ -127,6 +127,27 @@ unsafe extern "system" {
     fn SetProcessDpiAwarenessContext(context: isize) -> i32;
 }
 
+#[link(name = "gdi32")]
+unsafe extern "system" {
+    fn CreateFontW(
+        height: i32,
+        width: i32,
+        escapement: i32,
+        orientation: i32,
+        weight: i32,
+        italic: u32,
+        underline: u32,
+        strike_out: u32,
+        charset: u32,
+        out_precision: u32,
+        clip_precision: u32,
+        quality: u32,
+        pitch_and_family: u32,
+        face_name: *const u16,
+    ) -> isize;
+    fn SelectObject(hdc: isize, object: isize) -> isize;
+}
+
 #[link(name = "shell32")]
 unsafe extern "system" {
     fn SHAppBarMessage(message: u32, data: *mut AppBarData) -> isize;
@@ -206,6 +227,18 @@ pub fn taskbar_sync_interval_ms() -> u64 {
     16
 }
 
+pub fn format_overlay_rates(download: &str, upload: &str) -> (String, String) {
+    (format!("↓ {download}"), format!("↑ {upload}"))
+}
+
+pub fn overlay_size(dpi: u32) -> Size {
+    let scale = dpi.max(96) as f64 / 96.0;
+    Size {
+        width: (180.0 * scale).round() as i32,
+        height: (32.0 * scale).round() as i32,
+    }
+}
+
 unsafe extern "system" fn overlay_wnd_proc(
     hwnd: isize,
     message: u32,
@@ -227,7 +260,51 @@ unsafe extern "system" fn overlay_wnd_proc(
             let length = GetWindowTextLengthW(hwnd);
             let mut text = vec![0u16; (length + 1) as usize];
             GetWindowTextW(hwnd, text.as_mut_ptr(), length + 1);
-            DrawTextW(hdc, text.as_ptr(), length, &mut client, DT_SINGLELINE | DT_VCENTER | DT_RIGHT);
+            let full_text = String::from_utf16_lossy(&text[..length as usize]);
+            let mut lines = full_text.split('\n');
+            let font_height =
+                -((12.0 * (GetDpiForWindow(hwnd) as f64 / 96.0)).round() as i32);
+            let font_name = wide("Segoe UI");
+            let font = CreateFontW(
+                font_height,
+                0,
+                0,
+                0,
+                400,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                5,
+                0,
+                font_name.as_ptr(),
+            );
+            let old_font = SelectObject(hdc, font);
+            let line_height = (client.bottom - client.top) / 2;
+            let mut download_rect = WinRect {
+                left: client.left,
+                top: client.top,
+                right: client.right,
+                bottom: client.top + line_height,
+            };
+            let mut upload_rect = WinRect {
+                left: client.left,
+                top: client.top + line_height,
+                right: client.right,
+                bottom: client.bottom,
+            };
+            if let Some(download) = lines.next() {
+                let download_text = wide(download);
+                DrawTextW(hdc, download_text.as_ptr(), download_text.len() as i32 - 1, &mut download_rect, DT_SINGLELINE | DT_VCENTER | DT_RIGHT);
+            }
+            if let Some(upload) = lines.next() {
+                let upload_text = wide(upload);
+                DrawTextW(hdc, upload_text.as_ptr(), upload_text.len() as i32 - 1, &mut upload_rect, DT_SINGLELINE | DT_VCENTER | DT_RIGHT);
+            }
+            SelectObject(hdc, old_font);
+            DeleteObject(font);
             EndPaint(hwnd, &paint);
             0
         },
@@ -262,7 +339,7 @@ impl OverlayWindow {
         };
         unsafe { RegisterClassExW(&class) };
 
-        let title = wide("0 B/s  0 B/s");
+        let title = wide("↓ 0 B/s\n↑ 0 B/s");
         let hwnd = unsafe {
             let (extended_style, _) = overlay_window_flags();
             CreateWindowExW(
@@ -301,7 +378,8 @@ impl OverlayWindow {
     }
 
     pub fn set_rates(&mut self, download: &str, upload: &str) {
-        let title = wide(&format!("{download}  {upload}"));
+        let (download, upload) = format_overlay_rates(download, upload);
+        let title = wide(&format!("{download}\n{upload}"));
         unsafe {
             SetWindowTextW(self.hwnd, title.as_ptr());
             InvalidateRect(self.hwnd, std::ptr::null(), 1);
@@ -352,7 +430,7 @@ impl OverlayWindow {
             },
             dpi,
         };
-        let overlay = calculate_overlay_rect(&geometry, Size { width: 180, height: 32 });
+        let overlay = calculate_overlay_rect(&geometry, overlay_size(dpi));
 
         let mut appbar = AppBarData {
             size: std::mem::size_of::<AppBarData>() as u32,
@@ -470,5 +548,21 @@ mod tests {
     #[test]
     fn taskbar_sync_refreshes_at_high_refresh_rate() {
         assert_eq!(taskbar_sync_interval_ms(), 16);
+    }
+
+    #[test]
+    fn formats_download_and_upload_on_separate_lines() {
+        assert_eq!(format_overlay_rates("1.5 MB/s", "256 KB/s"), ("↓ 1.5 MB/s".to_string(), "↑ 256 KB/s".to_string()));
+    }
+
+    #[test]
+    fn unavailable_overlay_rates_keep_direction_arrows() {
+        assert_eq!(format_overlay_rates("--", "--"), ("↓ --".to_string(), "↑ --".to_string()));
+    }
+
+    #[test]
+    fn overlay_size_is_tall_enough_for_two_lines() {
+        assert_eq!(overlay_size(96), Size { width: 180, height: 32 });
+        assert_eq!(overlay_size(144), Size { width: 270, height: 48 });
     }
 }

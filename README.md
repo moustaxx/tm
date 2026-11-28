@@ -21,6 +21,8 @@ Run `target\release\tm.exe`. It does not request administrator elevation.
 - Sampling or Windows API failures show `--` instead of pretending that traffic is zero.
 - The overlay synchronizes with the primary taskbar about every 16 ms and follows taskbar and
   notification-area geometry.
+- Download and upload rates are shown on separate right-aligned lines with `↓` and `↑` arrows
+  in Segoe UI.
 - It hides with the taskbar when auto-hide is enabled and retries taskbar discovery after
   Explorer restarts.
 
