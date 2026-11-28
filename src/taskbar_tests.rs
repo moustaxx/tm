@@ -1,6 +1,7 @@
 use super::*;
 
 const WS_EX_TRANSPARENT: u32 = 0x20;
+const WS_EX_TOPMOST: u32 = 0x00000008;
 
 fn assert_overlay_is_beside_notification_area(geometry: TaskbarGeometry, size: Size) {
     let overlay = calculate_overlay_rect(&geometry, size);
@@ -94,17 +95,16 @@ fn keeps_overlay_hidden_for_auto_hidden_taskbar_bounds() {
 }
 
 #[test]
-fn overlay_window_uses_topmost_nonactivating_flags() {
-    let (extended_style, insert_after) = overlay_window_flags();
-    assert_ne!(extended_style & WS_EX_TOPMOST, 0);
+fn overlay_window_uses_nonactivating_child_window_flags() {
+    let extended_style = overlay_window_flags();
     assert_ne!(extended_style & WS_EX_NOACTIVATE, 0);
+    assert_eq!(extended_style & WS_EX_TOPMOST, 0);
     assert_eq!(extended_style & WS_EX_TRANSPARENT, 0);
-    assert_eq!(insert_after, HWND_TOPMOST);
 }
 
 #[test]
 fn overlay_window_is_layered_for_visual_transparency() {
-    let (extended_style, _) = overlay_window_flags();
+    let extended_style = overlay_window_flags();
     assert_ne!(extended_style & WS_EX_LAYERED, 0);
 }
 
@@ -118,8 +118,8 @@ fn layered_overlay_alpha_keeps_background_pixels_hittable() {
 }
 
 #[test]
-fn taskbar_sync_refreshes_at_high_refresh_rate() {
-    assert_eq!(taskbar_sync_interval_ms(), 16);
+fn taskbar_sync_matches_trafficmonitor_interval() {
+    assert_eq!(taskbar_sync_interval_ms(), 100);
 }
 
 #[test]

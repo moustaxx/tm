@@ -127,6 +127,10 @@ unsafe extern "system" {
     ) -> isize;
     fn PostMessageW(hwnd: isize, message: u32, wparam: usize, lparam: isize) -> i32;
     fn GetWindowRect(hwnd: isize, rect: *mut WinRect) -> i32;
+    fn GetWindowLongW(hwnd: isize, index: i32) -> i32;
+    fn SetWindowLongW(hwnd: isize, index: i32, value: i32) -> i32;
+    fn SetParent(hwnd: isize, parent: isize) -> isize;
+    fn ScreenToClient(hwnd: isize, point: *mut WinPoint) -> i32;
     fn GetDpiForWindow(hwnd: isize) -> u32;
     fn IsWindow(hwnd: isize) -> i32;
     fn IsWindowVisible(hwnd: isize) -> i32;
@@ -188,6 +192,8 @@ unsafe extern "system" {
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn OutputDebugStringW(text: *const u16);
+    fn GetLastError() -> u32;
+    fn SetLastError(error: u32);
 }
 
 #[link(name = "gdi32")]
@@ -247,11 +253,13 @@ const SW_SHOWNOACTIVATE: i32 = 4;
 const SWP_NOACTIVATE: u32 = 0x10;
 const SWP_NOOWNERZORDER: u32 = 0x200;
 const WS_POPUP: u32 = 0x80000000;
+const WS_CHILD: u32 = 0x40000000;
 const WS_EX_TOOLWINDOW: u32 = 0x00000080;
 const WS_EX_NOACTIVATE: u32 = 0x08000000;
-const WS_EX_TOPMOST: u32 = 0x00000008;
 const WS_EX_LAYERED: u32 = 0x00080000;
+const HWND_TOP: isize = 0;
 const HWND_TOPMOST: isize = -1;
+const GWL_STYLE: i32 = -16;
 const DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2: isize = -4;
 const ABM_GETSTATE: u32 = 4;
 const ABS_AUTOHIDE: isize = 1;
@@ -286,11 +294,8 @@ pub fn should_show_overlay(taskbar_visible: bool, taskbar_height: i32, auto_hidd
     taskbar_visible && taskbar_height > 2 && (!auto_hidden || taskbar_height > 2)
 }
 
-pub fn overlay_window_flags() -> (u32, isize) {
-    (
-        WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_LAYERED,
-        HWND_TOPMOST,
-    )
+pub fn overlay_window_flags() -> u32 {
+    WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED
 }
 
 fn make_layered_pixels_hittable(pixels: &mut [u8]) {
@@ -304,7 +309,7 @@ fn make_layered_pixels_hittable(pixels: &mut [u8]) {
 }
 
 pub fn taskbar_sync_interval_ms() -> u64 {
-    16
+    100
 }
 
 pub fn format_overlay_rates(download: &str, upload: &str) -> (String, String) {
@@ -525,58 +530,113 @@ fn log_last_win32_error(function: &str) {
     unsafe { OutputDebugStringW(text.as_ptr()) };
 }
 
+fn log_win32_error_code(function: &str, code: u32) {
+    let text = wide(&format!(
+        "tm: {function} failed: {}",
+        std::io::Error::from_raw_os_error(code as i32)
+    ));
+    unsafe { OutputDebugStringW(text.as_ptr()) };
+}
+
+fn set_window_parent(hwnd: isize, parent: isize) -> Result<(), u32> {
+    unsafe {
+        SetLastError(0);
+        let previous_parent = SetParent(hwnd, parent);
+        let error = GetLastError();
+        if previous_parent == 0 && error != 0 {
+            return Err(error);
+        }
+    }
+    Ok(())
+}
+
+fn try_parent_overlay(hwnd: isize, taskbar_hwnd: isize) -> bool {
+    let style = unsafe { GetWindowLongW(hwnd, GWL_STYLE) };
+    if style == 0 {
+        log_last_win32_error("GetWindowLongW");
+        return false;
+    }
+
+    let child_style = (style & !(WS_POPUP as i32)) | WS_CHILD as i32;
+    if unsafe { SetWindowLongW(hwnd, GWL_STYLE, child_style) } == 0 {
+        log_last_win32_error("SetWindowLongW");
+        return false;
+    }
+
+    match set_window_parent(hwnd, taskbar_hwnd) {
+        Ok(()) => true,
+        Err(error) => {
+            unsafe { SetWindowLongW(hwnd, GWL_STYLE, style) };
+            log_win32_error_code("SetParent", error);
+            false
+        }
+    }
+}
+
+fn create_overlay_window(taskbar_hwnd: isize) -> Result<(isize, bool), TaskbarError> {
+    let class_name = wide("TmTrafficMonitorOverlay");
+    let instance = unsafe { GetModuleHandleW(std::ptr::null()) };
+    let class = WndClassExW {
+        size: std::mem::size_of::<WndClassExW>() as u32,
+        style: 0,
+        wnd_proc: Some(overlay_wnd_proc),
+        cls_extra: 0,
+        wnd_extra: 0,
+        instance,
+        icon: 0,
+        cursor: 0,
+        background: 0,
+        menu_name: std::ptr::null(),
+        class_name: class_name.as_ptr(),
+        icon_small: 0,
+    };
+    unsafe { RegisterClassExW(&class) };
+
+    let title = wide("↓ 0 B/s\n↑ 0 B/s");
+    let hwnd = unsafe {
+        let extended_style = overlay_window_flags();
+        CreateWindowExW(
+            extended_style,
+            class_name.as_ptr(),
+            title.as_ptr(),
+            WS_POPUP,
+            0,
+            0,
+            180,
+            32,
+            0,
+            0,
+            instance,
+            std::ptr::null(),
+        )
+    };
+    if hwnd == 0 {
+        return Err(TaskbarError::WindowsApi {
+            function: "CreateWindowExW",
+            code: std::io::Error::last_os_error().raw_os_error().unwrap_or(0) as u32,
+        });
+    }
+
+    let taskbar_child = try_parent_overlay(hwnd, taskbar_hwnd);
+    Ok((hwnd, taskbar_child))
+}
+
 pub struct OverlayWindow {
     hwnd: isize,
     taskbar_hwnd: isize,
+    taskbar_child: bool,
 }
 
 impl OverlayWindow {
     pub fn create() -> Result<Self, TaskbarError> {
         unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
         let taskbar_hwnd = find_taskbar_hwnd()?;
-        let class_name = wide("TmTrafficMonitorOverlay");
-        let instance = unsafe { GetModuleHandleW(std::ptr::null()) };
-        let class = WndClassExW {
-            size: std::mem::size_of::<WndClassExW>() as u32,
-            style: 0,
-            wnd_proc: Some(overlay_wnd_proc),
-            cls_extra: 0,
-            wnd_extra: 0,
-            instance,
-            icon: 0,
-            cursor: 0,
-            background: 0,
-            menu_name: std::ptr::null(),
-            class_name: class_name.as_ptr(),
-            icon_small: 0,
+        let (hwnd, taskbar_child) = create_overlay_window(taskbar_hwnd)?;
+        let mut window = Self {
+            hwnd,
+            taskbar_hwnd,
+            taskbar_child,
         };
-        unsafe { RegisterClassExW(&class) };
-
-        let title = wide("↓ 0 B/s\n↑ 0 B/s");
-        let hwnd = unsafe {
-            let (extended_style, _) = overlay_window_flags();
-            CreateWindowExW(
-                extended_style,
-                class_name.as_ptr(),
-                title.as_ptr(),
-                WS_POPUP,
-                0,
-                0,
-                180,
-                32,
-                0,
-                0,
-                instance,
-                std::ptr::null(),
-            )
-        };
-        if hwnd == 0 {
-            return Err(TaskbarError::WindowsApi {
-                function: "CreateWindowExW",
-                code: std::io::Error::last_os_error().raw_os_error().unwrap_or(0) as u32,
-            });
-        }
-        let mut window = Self { hwnd, taskbar_hwnd };
         window.sync_taskbar()?;
         Ok(window)
     }
@@ -596,13 +656,29 @@ impl OverlayWindow {
 
     pub fn sync_taskbar(&mut self) -> Result<(), TaskbarError> {
         if unsafe { IsWindow(self.taskbar_hwnd) } == 0 {
-            match find_taskbar_hwnd() {
-                Ok(hwnd) => self.taskbar_hwnd = hwnd,
+            let taskbar_hwnd = match find_taskbar_hwnd() {
+                Ok(hwnd) => hwnd,
                 Err(error) => {
-                    unsafe { ShowWindow(self.hwnd, SW_HIDE) };
+                    if unsafe { IsWindow(self.hwnd) } != 0 {
+                        unsafe { ShowWindow(self.hwnd, SW_HIDE) };
+                    }
                     return Err(error);
                 }
+            };
+            if self.taskbar_child && unsafe { IsWindow(self.hwnd) } != 0 {
+                if let Err(code) = set_window_parent(self.hwnd, taskbar_hwnd) {
+                    return Err(TaskbarError::WindowsApi {
+                        function: "SetParent",
+                        code,
+                    });
+                }
             }
+            self.taskbar_hwnd = taskbar_hwnd;
+        }
+        if unsafe { IsWindow(self.hwnd) } == 0 {
+            let (hwnd, taskbar_child) = create_overlay_window(self.taskbar_hwnd)?;
+            self.hwnd = hwnd;
+            self.taskbar_child = taskbar_child;
         }
 
         let mut taskbar_rect = WinRect {
@@ -662,22 +738,66 @@ impl OverlayWindow {
         let visible = unsafe { IsWindowVisible(self.taskbar_hwnd) } != 0;
         let taskbar_height = taskbar_rect.bottom - taskbar_rect.top;
         let should_show = should_show_overlay(visible, taskbar_height, auto_hidden);
-        let (_, insert_after) = overlay_window_flags();
+        let insert_after = if self.taskbar_child {
+            HWND_TOP
+        } else {
+            HWND_TOPMOST
+        };
 
-        unsafe {
-            SetWindowPos(
-                self.hwnd,
-                insert_after,
-                overlay.left,
-                overlay.top,
-                overlay.right - overlay.left,
-                overlay.bottom - overlay.top,
-                SWP_NOACTIVATE | SWP_NOOWNERZORDER,
-            );
-            if should_show {
-                ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
-            } else {
-                ShowWindow(self.hwnd, SW_HIDE);
+        let mut current_rect = WinRect {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        };
+        if unsafe { GetWindowRect(self.hwnd, &mut current_rect) } == 0 {
+            return Err(TaskbarError::WindowsApi {
+                function: "GetWindowRect",
+                code: std::io::Error::last_os_error().raw_os_error().unwrap_or(0) as u32,
+            });
+        }
+
+        if current_rect.left != overlay.left
+            || current_rect.top != overlay.top
+            || current_rect.right != overlay.right
+            || current_rect.bottom != overlay.bottom
+        {
+            let mut position = WinPoint {
+                x: overlay.left,
+                y: overlay.top,
+            };
+            if self.taskbar_child
+                && unsafe { ScreenToClient(self.taskbar_hwnd, &mut position) } == 0
+            {
+                return Err(TaskbarError::WindowsApi {
+                    function: "ScreenToClient",
+                    code: std::io::Error::last_os_error().raw_os_error().unwrap_or(0) as u32,
+                });
+            }
+            unsafe {
+                SetWindowPos(
+                    self.hwnd,
+                    insert_after,
+                    position.x,
+                    position.y,
+                    overlay.right - overlay.left,
+                    overlay.bottom - overlay.top,
+                    SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+                );
+            }
+        }
+
+        let is_visible = unsafe { IsWindowVisible(self.hwnd) } != 0;
+        if should_show != is_visible {
+            unsafe {
+                ShowWindow(
+                    self.hwnd,
+                    if should_show {
+                        SW_SHOWNOACTIVATE
+                    } else {
+                        SW_HIDE
+                    },
+                );
             }
         }
 
