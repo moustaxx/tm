@@ -130,6 +130,13 @@ fn hidden_overlay_does_not_need_render() {
 }
 
 #[test]
+fn hidden_taskbar_and_overlay_skip_geometry_sync() {
+    assert!(!taskbar_geometry_sync_needed(false, false));
+    assert!(taskbar_geometry_sync_needed(true, false));
+    assert!(taskbar_geometry_sync_needed(false, true));
+}
+
+#[test]
 fn formats_download_and_upload_on_separate_lines() {
     assert_eq!(
         format_overlay_rates("1.5 MB/s", "256 KB/s"),

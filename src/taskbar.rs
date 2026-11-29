@@ -316,6 +316,10 @@ pub fn overlay_needs_render(overlay_visible: bool, title_changed: bool) -> bool 
     overlay_visible && title_changed
 }
 
+pub fn taskbar_geometry_sync_needed(taskbar_should_show: bool, overlay_visible: bool) -> bool {
+    taskbar_should_show || overlay_visible
+}
+
 pub fn format_overlay_rates(download: &str, upload: &str) -> (String, String) {
     (format!("↓ {download}"), format!("↑ {upload}"))
 }
@@ -722,6 +726,35 @@ impl OverlayWindow {
             });
         }
 
+        let mut appbar = AppBarData {
+            size: std::mem::size_of::<AppBarData>() as u32,
+            hwnd: 0,
+            callback_message: 0,
+            edge: 0,
+            rect: WinRect {
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+            },
+            lparam: 0,
+        };
+        let state = unsafe { SHAppBarMessage(ABM_GETSTATE, &mut appbar) };
+        let auto_hidden = (state & ABS_AUTOHIDE) != 0;
+        let visible = unsafe { IsWindowVisible(self.taskbar_hwnd) } != 0;
+        let taskbar_height = taskbar_rect.bottom - taskbar_rect.top;
+        let should_show = should_show_overlay(visible, taskbar_height, auto_hidden);
+        let overlay_visible = unsafe { IsWindowVisible(self.hwnd) } != 0;
+
+        if !taskbar_geometry_sync_needed(should_show, overlay_visible) {
+            return Ok(());
+        }
+
+        if !should_show {
+            unsafe { ShowWindow(self.hwnd, SW_HIDE) };
+            return Ok(());
+        }
+
         let tray_name = wide("TrayNotifyWnd");
         let tray_hwnd =
             unsafe { FindWindowExW(self.taskbar_hwnd, 0, tray_name.as_ptr(), std::ptr::null()) };
@@ -748,24 +781,6 @@ impl OverlayWindow {
         };
         let overlay = calculate_overlay_rect(&geometry, overlay_size(dpi));
 
-        let mut appbar = AppBarData {
-            size: std::mem::size_of::<AppBarData>() as u32,
-            hwnd: 0,
-            callback_message: 0,
-            edge: 0,
-            rect: WinRect {
-                left: 0,
-                top: 0,
-                right: 0,
-                bottom: 0,
-            },
-            lparam: 0,
-        };
-        let state = unsafe { SHAppBarMessage(ABM_GETSTATE, &mut appbar) };
-        let auto_hidden = (state & ABS_AUTOHIDE) != 0;
-        let visible = unsafe { IsWindowVisible(self.taskbar_hwnd) } != 0;
-        let taskbar_height = taskbar_rect.bottom - taskbar_rect.top;
-        let should_show = should_show_overlay(visible, taskbar_height, auto_hidden);
         let insert_after = if self.taskbar_child {
             HWND_TOP
         } else {
