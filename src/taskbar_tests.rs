@@ -123,6 +123,13 @@ fn taskbar_sync_matches_trafficmonitor_interval() {
 }
 
 #[test]
+fn hidden_overlay_does_not_need_render() {
+    assert!(!overlay_needs_render(false, true));
+    assert!(overlay_needs_render(true, true));
+    assert!(!overlay_needs_render(true, false));
+}
+
+#[test]
 fn formats_download_and_upload_on_separate_lines() {
     assert_eq!(
         format_overlay_rates("1.5 MB/s", "256 KB/s"),

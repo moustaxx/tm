@@ -312,6 +312,10 @@ pub fn taskbar_sync_interval_ms() -> u64 {
     100
 }
 
+pub fn overlay_needs_render(overlay_visible: bool, title_changed: bool) -> bool {
+    overlay_visible && title_changed
+}
+
 pub fn format_overlay_rates(download: &str, upload: &str) -> (String, String) {
     (format!("↓ {download}"), format!("↑ {upload}"))
 }
@@ -625,6 +629,7 @@ pub struct OverlayWindow {
     hwnd: isize,
     taskbar_hwnd: isize,
     taskbar_child: bool,
+    window_title: Option<Vec<u16>>,
 }
 
 impl OverlayWindow {
@@ -636,6 +641,7 @@ impl OverlayWindow {
             hwnd,
             taskbar_hwnd,
             taskbar_child,
+            window_title: None,
         };
         window.sync_taskbar()?;
         Ok(window)
@@ -644,10 +650,23 @@ impl OverlayWindow {
     pub fn set_rates(&mut self, download: &str, upload: &str) {
         let (download, upload) = format_overlay_rates(download, upload);
         let title = wide(&format!("{download}\n{upload}"));
+        let title_changed = self.window_title.as_ref() != Some(&title);
+        let overlay_visible = unsafe { IsWindowVisible(self.hwnd) } != 0;
+
+        if !overlay_visible {
+            self.window_title = Some(title);
+            return;
+        }
+
+        if !overlay_needs_render(overlay_visible, title_changed) {
+            return;
+        }
+
         unsafe {
             SetWindowTextW(self.hwnd, title.as_ptr());
             InvalidateRect(self.hwnd, std::ptr::null(), 1);
         }
+        self.window_title = Some(title);
     }
 
     pub fn show_context_menu(&self, current: SpeedUnit) -> Option<MenuAction> {
@@ -802,6 +821,15 @@ impl OverlayWindow {
                         SW_HIDE
                     },
                 );
+            }
+
+            if should_show {
+                if let Some(title) = self.window_title.as_ref() {
+                    unsafe {
+                        SetWindowTextW(self.hwnd, title.as_ptr());
+                        InvalidateRect(self.hwnd, std::ptr::null(), 1);
+                    }
+                }
             }
         }
 
