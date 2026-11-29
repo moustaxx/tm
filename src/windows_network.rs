@@ -64,7 +64,7 @@ pub fn read_network_counters(
             let route_result =
                 unsafe { GetIpForwardTable2(win_family, (&raw mut route_table).cast()) };
             if route_result != WIN32_ERROR(0) {
-                return Err(api_error("GetIpForwardTable2", route_result));
+                continue;
             }
 
             if !route_table.is_null() {
@@ -85,8 +85,7 @@ pub fn read_network_counters(
                         };
                         let interface_result = GetIpInterfaceEntry(&raw mut interface_row);
                         if interface_result != WIN32_ERROR(0) {
-                            FreeMibTable(route_table.cast());
-                            return Err(api_error("GetIpInterfaceEntry", interface_result));
+                            continue;
                         }
 
                         candidates.push(RouteCandidate {

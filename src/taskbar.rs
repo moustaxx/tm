@@ -292,7 +292,8 @@ pub fn calculate_overlay_rect(geometry: &TaskbarGeometry, size: Size) -> Rect {
 }
 
 pub fn should_show_overlay(taskbar_visible: bool, taskbar_height: i32, auto_hidden: bool) -> bool {
-    taskbar_visible && taskbar_height > 2 && (!auto_hidden || taskbar_height > 2)
+    let _ = auto_hidden;
+    taskbar_visible && taskbar_height > 2
 }
 
 pub fn overlay_window_flags() -> u32 {
