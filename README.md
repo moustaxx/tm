@@ -15,11 +15,11 @@ Run `target\release\tm.exe`. It does not request administrator elevation.
 
 ## Behavior
 
-- Network counters are sampled once per second.
+- Network counters are sampled every 500 ms to 5 seconds, with 1 second as the default.
 - Default IPv4 and IPv6 routes are used to select the active interfaces automatically.
 - Interface and counter resets clear the rate baseline rather than showing a false spike.
 - Sampling or Windows API failures show `--` instead of pretending that traffic is zero.
-- The overlay synchronizes with the primary taskbar about every 16 ms and follows taskbar and
+- The overlay synchronizes with the primary taskbar about every 100 ms and follows taskbar and
   notification-area geometry.
 - Download and upload rates are shown on separate right-aligned lines with `↓` and `↑` arrows
   in Segoe UI.
