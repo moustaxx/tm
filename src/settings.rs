@@ -26,6 +26,18 @@ pub fn save_poll_interval_ms(interval_ms: u64) -> io::Result<()> {
     save_poll_interval_ms_to(&path, interval_ms)
 }
 
+pub fn load_network_interface() -> io::Result<Option<u32>> {
+    load_network_interface_from(&network_interface_setting_path()?)
+}
+
+pub fn save_network_interface(interface_index: Option<u32>) -> io::Result<()> {
+    let path = network_interface_setting_path()?;
+    if let Some(directory) = path.parent() {
+        std::fs::create_dir_all(directory)?;
+    }
+    save_network_interface_to(&path, interface_index)
+}
+
 fn setting_path() -> io::Result<PathBuf> {
     let local_app_data = std::env::var_os("LOCALAPPDATA").ok_or_else(|| {
         io::Error::new(
@@ -46,6 +58,18 @@ fn poll_interval_setting_path() -> io::Result<PathBuf> {
     Ok(PathBuf::from(local_app_data)
         .join("tm")
         .join("poll-interval-ms"))
+}
+
+fn network_interface_setting_path() -> io::Result<PathBuf> {
+    let local_app_data = std::env::var_os("LOCALAPPDATA").ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::NotFound,
+            "LOCALAPPDATA environment variable is not set",
+        )
+    })?;
+    Ok(PathBuf::from(local_app_data)
+        .join("tm")
+        .join("network-interface"))
 }
 
 fn load_speed_unit_from(path: &Path) -> io::Result<SpeedUnit> {
@@ -84,6 +108,20 @@ fn save_poll_interval_ms_to(path: &Path, interval_ms: u64) -> io::Result<()> {
             "unsupported polling interval",
         ))
     }
+}
+
+fn load_network_interface_from(path: &Path) -> io::Result<Option<u32>> {
+    let value = match std::fs::read_to_string(path) {
+        Ok(value) => value,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    Ok(value.trim().parse::<u32>().ok())
+}
+
+fn save_network_interface_to(path: &Path, interface_index: Option<u32>) -> io::Result<()> {
+    let value = interface_index.map_or_else(|| "auto".to_owned(), |index| index.to_string());
+    std::fs::write(path, value)
 }
 
 #[cfg(test)]

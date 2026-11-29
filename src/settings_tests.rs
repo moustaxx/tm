@@ -114,3 +114,24 @@ fn unsupported_polling_interval_is_rejected() {
     let path = TempPath::new();
     assert!(save_poll_interval_ms_to(path.path(), 750).is_err());
 }
+
+#[test]
+fn network_interface_defaults_to_automatic_and_round_trips() {
+    let path = TempPath::new();
+    assert_eq!(load_network_interface_from(path.path()).unwrap(), None);
+
+    save_network_interface_to(path.path(), Some(12)).unwrap();
+    assert_eq!(fs::read_to_string(path.path()).unwrap(), "12");
+    assert_eq!(load_network_interface_from(path.path()).unwrap(), Some(12));
+
+    save_network_interface_to(path.path(), None).unwrap();
+    assert_eq!(fs::read_to_string(path.path()).unwrap(), "auto");
+    assert_eq!(load_network_interface_from(path.path()).unwrap(), None);
+}
+
+#[test]
+fn invalid_network_interface_setting_defaults_to_automatic() {
+    let path = TempPath::new();
+    fs::write(path.path(), "invalid").unwrap();
+    assert_eq!(load_network_interface_from(path.path()).unwrap(), None);
+}

@@ -1,5 +1,6 @@
 use super::*;
 use crate::display::SpeedUnit;
+use crate::network::NetworkInterface;
 
 #[test]
 fn maps_unit_submenu_and_exit_commands() {
@@ -15,23 +16,54 @@ fn maps_unit_submenu_and_exit_commands() {
 
     for (index, unit) in units.into_iter().enumerate() {
         assert_eq!(
-            menu_action_from_command(1000 + index as u32),
+            menu_action_from_command(1000 + index as u32, &[]),
             Some(MenuAction::SelectSpeedUnit(unit))
         );
     }
-    assert_eq!(menu_action_from_command(1007), Some(MenuAction::Exit));
-    assert_eq!(menu_action_from_command(1008), None);
+    assert_eq!(menu_action_from_command(1007, &[]), Some(MenuAction::Exit));
+    assert_eq!(menu_action_from_command(1008, &[]), None);
 }
 
 #[test]
 fn maps_polling_interval_submenu_commands() {
     for (index, interval_ms) in [500, 1000, 2000, 5000].into_iter().enumerate() {
         assert_eq!(
-            menu_action_from_command(1100 + index as u32),
+            menu_action_from_command(1100 + index as u32, &[]),
             Some(MenuAction::SelectPollInterval(interval_ms))
         );
     }
-    assert_eq!(menu_action_from_command(1104), None);
+    assert_eq!(menu_action_from_command(1104, &[]), None);
+}
+
+#[test]
+fn maps_network_interface_commands() {
+    let interfaces = [
+        NetworkInterface {
+            index: 4,
+            name: "Ethernet".to_owned(),
+        },
+        NetworkInterface {
+            index: 9,
+            name: "Wi-Fi".to_owned(),
+        },
+    ];
+
+    assert_eq!(
+        menu_action_from_command(INTERFACE_COMMAND_FIRST, &interfaces),
+        Some(MenuAction::SelectInterface(None))
+    );
+    assert_eq!(
+        menu_action_from_command(INTERFACE_COMMAND_FIRST + 1, &interfaces),
+        Some(MenuAction::SelectInterface(Some(4)))
+    );
+    assert_eq!(
+        menu_action_from_command(INTERFACE_COMMAND_FIRST + 2, &interfaces),
+        Some(MenuAction::SelectInterface(Some(9)))
+    );
+    assert_eq!(
+        menu_action_from_command(INTERFACE_COMMAND_FIRST + 3, &interfaces),
+        None
+    );
 }
 
 #[test]

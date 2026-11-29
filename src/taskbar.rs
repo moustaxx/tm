@@ -1,5 +1,6 @@
 use crate::context_menu::{self, MenuAction};
 use crate::display::SpeedUnit;
+use crate::network::NetworkInterface;
 use std::ffi::c_void;
 use windows::Win32::Foundation::HWND;
 
@@ -677,12 +678,16 @@ impl OverlayWindow {
         &self,
         current: SpeedUnit,
         current_poll_interval_ms: u64,
+        current_interface: Option<u32>,
+        interfaces: &[NetworkInterface],
     ) -> Option<MenuAction> {
         context_menu::show_context_menu(
             HWND(self.hwnd as *mut c_void),
             HWND(self.taskbar_hwnd as *mut c_void),
             current,
             current_poll_interval_ms,
+            current_interface,
+            interfaces,
         )
     }
 

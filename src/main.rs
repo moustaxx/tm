@@ -6,9 +6,12 @@ use tm::{
     context_menu::MenuAction,
     display::{SpeedUnit, format_rate_with_unit},
     network::calculate_rate,
-    settings::{load_poll_interval_ms, load_speed_unit, save_poll_interval_ms, save_speed_unit},
+    settings::{
+        load_network_interface, load_poll_interval_ms, load_speed_unit, save_network_interface,
+        save_poll_interval_ms, save_speed_unit,
+    },
     taskbar::{OverlayWindow, WM_OVERLAY_CONTEXT_MENU, taskbar_sync_interval_ms},
-    windows_network::read_default_route_counters,
+    windows_network::{list_network_interfaces, read_network_counters},
 };
 
 #[derive(Clone, Copy)]
@@ -68,6 +71,13 @@ fn main() {
             1000
         }
     };
+    let mut current_interface = match load_network_interface() {
+        Ok(interface) => interface,
+        Err(error) => {
+            debug(&format!("tm: network interface load failed: {error:?}"));
+            None
+        }
+    };
     let mut overlay = match OverlayWindow::create() {
         Ok(window) => Some(window),
         Err(error) => {
@@ -89,7 +99,19 @@ fn main() {
             }
             if message.message == WM_OVERLAY_CONTEXT_MENU {
                 if let Some(window) = overlay.as_mut() {
-                    match window.show_context_menu(current_unit, poll_interval_ms) {
+                    let interfaces = match list_network_interfaces() {
+                        Ok(interfaces) => interfaces,
+                        Err(error) => {
+                            debug(&format!("tm: network interface listing failed: {error:?}"));
+                            Vec::new()
+                        }
+                    };
+                    match window.show_context_menu(
+                        current_unit,
+                        poll_interval_ms,
+                        current_interface,
+                        &interfaces,
+                    ) {
                         Some(MenuAction::Exit) => return,
                         Some(MenuAction::SelectSpeedUnit(unit)) => {
                             current_unit = unit;
@@ -112,6 +134,18 @@ fn main() {
                                 debug(&format!("tm: polling interval save failed: {error:?}"));
                             }
                         }
+                        Some(MenuAction::SelectInterface(interface)) => {
+                            current_interface = interface;
+                            previous = None;
+                            latest_rates = None;
+                            last_sample = Instant::now();
+                            if let Err(error) = save_network_interface(current_interface) {
+                                debug(&format!("tm: network interface save failed: {error:?}"));
+                            }
+                            if let Some(window) = overlay.as_mut() {
+                                window.set_rates("--", "--");
+                            }
+                        }
                         None => {}
                     }
                 }
@@ -127,7 +161,7 @@ fn main() {
             let elapsed = last_sample.elapsed();
             last_sample = Instant::now();
 
-            match read_default_route_counters() {
+            match read_network_counters(current_interface) {
                 Ok(current) => {
                     match calculate_rate(previous.as_ref(), &current, elapsed) {
                         Ok(rate) => {

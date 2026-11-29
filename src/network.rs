@@ -7,6 +7,12 @@ pub struct CounterSnapshot {
     pub sent_bytes: u64,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NetworkInterface {
+    pub index: u32,
+    pub name: String,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct RateSample {
     pub download_bytes_per_second: f64,
@@ -37,6 +43,7 @@ pub struct RouteCandidate {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NetworkError {
     NoDefaultRoute,
+    InterfaceNotFound(u32),
     WindowsApi { function: &'static str, code: u32 },
 }
 

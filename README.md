@@ -26,6 +26,8 @@ Run `target\release\tm.exe`. It does not request administrator elevation.
 - Right-click anywhere inside the overlay rectangle to open its menu. Choose a unit from the
   `Units` submenu or `Exit` to close the program. The selected unit is saved under
   `%LOCALAPPDATA%\tm\speed-unit` and restored when the app starts.
+- Choose `Automatic` or a specific adapter from the `Network interface` submenu. The selection is
+  saved under `%LOCALAPPDATA%\tm\network-interface` and restored when the app starts.
 - It hides with the taskbar when auto-hide is enabled and retries taskbar discovery after
   Explorer restarts.
 
