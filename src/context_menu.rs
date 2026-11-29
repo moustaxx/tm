@@ -9,6 +9,7 @@ use windows::core::{Error, PCWSTR, w};
 
 const MENU_COMMAND_FIRST: u32 = 1000;
 const MENU_COMMAND_EXIT: u32 = MENU_COMMAND_FIRST + 7;
+const POLL_INTERVAL_COMMAND_FIRST: u32 = 1100;
 const UNITS: [SpeedUnit; 7] = [
     SpeedUnit::Auto,
     SpeedUnit::Kilobyte,
@@ -18,14 +19,21 @@ const UNITS: [SpeedUnit; 7] = [
     SpeedUnit::Megabyte,
     SpeedUnit::Mebibyte,
 ];
+const POLL_INTERVALS: [u64; 4] = [500, 1000, 2000, 5000];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MenuAction {
     SelectSpeedUnit(SpeedUnit),
+    SelectPollInterval(u64),
     Exit,
 }
 
-pub fn show_context_menu(owner: HWND, foreground: HWND, current: SpeedUnit) -> Option<MenuAction> {
+pub fn show_context_menu(
+    owner: HWND,
+    foreground: HWND,
+    current: SpeedUnit,
+    current_poll_interval_ms: u64,
+) -> Option<MenuAction> {
     let menu = match unsafe { CreatePopupMenu() } {
         Ok(menu) => menu,
         Err(error) => {
@@ -43,19 +51,41 @@ pub fn show_context_menu(owner: HWND, foreground: HWND, current: SpeedUnit) -> O
             return None;
         }
     };
+    let poll_interval_menu = match unsafe { CreatePopupMenu() } {
+        Ok(menu) => menu,
+        Err(error) => {
+            log_error("creating polling interval submenu", &error);
+            if let Err(error) = unsafe { DestroyMenu(unit_menu) } {
+                log_error("destroying speed unit submenu", &error);
+            }
+            if let Err(error) = unsafe { DestroyMenu(menu) } {
+                log_error("destroying overlay menu", &error);
+            }
+            return None;
+        }
+    };
 
     let mut submenu_attached = false;
+    let mut poll_interval_submenu_attached = false;
     let selection = build_and_track_menu(
         menu,
         unit_menu,
+        poll_interval_menu,
         owner,
         foreground,
         current,
+        current_poll_interval_ms,
         &mut submenu_attached,
+        &mut poll_interval_submenu_attached,
     );
     if !submenu_attached {
         if let Err(error) = unsafe { DestroyMenu(unit_menu) } {
             log_error("destroying speed unit submenu", &error);
+        }
+    }
+    if !poll_interval_submenu_attached {
+        if let Err(error) = unsafe { DestroyMenu(poll_interval_menu) } {
+            log_error("destroying polling interval submenu", &error);
         }
     }
     if let Err(error) = unsafe { DestroyMenu(menu) } {
@@ -74,10 +104,13 @@ pub fn show_context_menu(owner: HWND, foreground: HWND, current: SpeedUnit) -> O
 fn build_and_track_menu(
     menu: windows::Win32::UI::WindowsAndMessaging::HMENU,
     unit_menu: windows::Win32::UI::WindowsAndMessaging::HMENU,
+    poll_interval_menu: windows::Win32::UI::WindowsAndMessaging::HMENU,
     owner: HWND,
     foreground: HWND,
     current: SpeedUnit,
+    current_poll_interval_ms: u64,
     submenu_attached: &mut bool,
+    poll_interval_submenu_attached: &mut bool,
 ) -> Result<Option<MenuAction>, Error> {
     for (index, unit) in UNITS.iter().copied().enumerate() {
         let label = unit
@@ -108,6 +141,30 @@ fn build_and_track_menu(
         )?;
     }
     *submenu_attached = true;
+    for (index, interval_ms) in POLL_INTERVALS.iter().copied().enumerate() {
+        let label = format_poll_interval_label(interval_ms);
+        let mut flags = MF_STRING;
+        if interval_ms == current_poll_interval_ms {
+            flags |= MF_CHECKED;
+        }
+        unsafe {
+            AppendMenuW(
+                poll_interval_menu,
+                flags,
+                (POLL_INTERVAL_COMMAND_FIRST + index as u32) as usize,
+                PCWSTR(label.as_ptr()),
+            )?;
+        }
+    }
+    unsafe {
+        AppendMenuW(
+            menu,
+            MF_POPUP | MF_STRING,
+            poll_interval_menu.0 as usize,
+            w!("Polling interval"),
+        )?;
+    }
+    *poll_interval_submenu_attached = true;
     unsafe {
         AppendMenuW(menu, MF_SEPARATOR, 0, w!(""))?;
         AppendMenuW(menu, MF_STRING, MENU_COMMAND_EXIT as usize, w!("Exit"))?;
@@ -154,11 +211,25 @@ fn track_menu_with_owner<T>(
 fn menu_action_from_command(id: u32) -> Option<MenuAction> {
     if id == MENU_COMMAND_EXIT {
         Some(MenuAction::Exit)
+    } else if let Some(index) = id
+        .checked_sub(POLL_INTERVAL_COMMAND_FIRST)
+        .and_then(|index| POLL_INTERVALS.get(index as usize).copied())
+    {
+        Some(MenuAction::SelectPollInterval(index))
     } else {
         id.checked_sub(MENU_COMMAND_FIRST)
             .and_then(|index| UNITS.get(index as usize).copied())
             .map(MenuAction::SelectSpeedUnit)
     }
+}
+
+fn format_poll_interval_label(interval_ms: u64) -> Vec<u16> {
+    let label = if interval_ms < 1000 {
+        format!("{interval_ms} ms")
+    } else {
+        format!("{} s", interval_ms / 1000)
+    };
+    label.encode_utf16().chain(Some(0)).collect()
 }
 
 fn log_error(action: &str, error: &Error) {

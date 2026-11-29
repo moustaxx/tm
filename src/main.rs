@@ -6,7 +6,7 @@ use tm::{
     context_menu::MenuAction,
     display::{SpeedUnit, format_rate_with_unit},
     network::calculate_rate,
-    settings::{load_speed_unit, save_speed_unit},
+    settings::{load_poll_interval_ms, load_speed_unit, save_poll_interval_ms, save_speed_unit},
     taskbar::{OverlayWindow, WM_OVERLAY_CONTEXT_MENU, taskbar_sync_interval_ms},
     windows_network::read_default_route_counters,
 };
@@ -61,6 +61,13 @@ fn main() {
             SpeedUnit::Auto
         }
     };
+    let mut poll_interval_ms = match load_poll_interval_ms() {
+        Ok(interval_ms) => interval_ms,
+        Err(error) => {
+            debug(&format!("tm: polling interval load failed: {error:?}"));
+            1000
+        }
+    };
     let mut overlay = match OverlayWindow::create() {
         Ok(window) => Some(window),
         Err(error) => {
@@ -82,7 +89,7 @@ fn main() {
             }
             if message.message == WM_OVERLAY_CONTEXT_MENU {
                 if let Some(window) = overlay.as_mut() {
-                    match window.show_context_menu(current_unit) {
+                    match window.show_context_menu(current_unit, poll_interval_ms) {
                         Some(MenuAction::Exit) => return,
                         Some(MenuAction::SelectSpeedUnit(unit)) => {
                             current_unit = unit;
@@ -98,6 +105,13 @@ fn main() {
                                 window.set_rates("--", "--");
                             }
                         }
+                        Some(MenuAction::SelectPollInterval(interval_ms)) => {
+                            poll_interval_ms = interval_ms;
+                            last_sample = Instant::now();
+                            if let Err(error) = save_poll_interval_ms(interval_ms) {
+                                debug(&format!("tm: polling interval save failed: {error:?}"));
+                            }
+                        }
                         None => {}
                     }
                 }
@@ -109,7 +123,7 @@ fn main() {
             }
         }
 
-        if last_sample.elapsed() >= Duration::from_secs(1) {
+        if last_sample.elapsed() >= Duration::from_millis(poll_interval_ms) {
             let elapsed = last_sample.elapsed();
             last_sample = Instant::now();
 

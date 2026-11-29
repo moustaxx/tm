@@ -669,11 +669,16 @@ impl OverlayWindow {
         self.window_title = Some(title);
     }
 
-    pub fn show_context_menu(&self, current: SpeedUnit) -> Option<MenuAction> {
+    pub fn show_context_menu(
+        &self,
+        current: SpeedUnit,
+        current_poll_interval_ms: u64,
+    ) -> Option<MenuAction> {
         context_menu::show_context_menu(
             HWND(self.hwnd as *mut c_void),
             HWND(self.taskbar_hwnd as *mut c_void),
             current,
+            current_poll_interval_ms,
         )
     }
 

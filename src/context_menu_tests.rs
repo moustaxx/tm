@@ -24,6 +24,17 @@ fn maps_unit_submenu_and_exit_commands() {
 }
 
 #[test]
+fn maps_polling_interval_submenu_commands() {
+    for (index, interval_ms) in [500, 1000, 2000, 5000].into_iter().enumerate() {
+        assert_eq!(
+            menu_action_from_command(1100 + index as u32),
+            Some(MenuAction::SelectPollInterval(interval_ms))
+        );
+    }
+    assert_eq!(menu_action_from_command(1104), None);
+}
+
+#[test]
 fn tracks_menu_when_child_foreground_activation_fails() {
     let owner = HWND(1usize as *mut _);
     let foreground = HWND(2usize as *mut _);

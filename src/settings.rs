@@ -14,6 +14,18 @@ pub fn save_speed_unit(unit: SpeedUnit) -> io::Result<()> {
     save_speed_unit_to(&path, unit)
 }
 
+pub fn load_poll_interval_ms() -> io::Result<u64> {
+    load_poll_interval_ms_from(&poll_interval_setting_path()?)
+}
+
+pub fn save_poll_interval_ms(interval_ms: u64) -> io::Result<()> {
+    let path = poll_interval_setting_path()?;
+    if let Some(directory) = path.parent() {
+        std::fs::create_dir_all(directory)?;
+    }
+    save_poll_interval_ms_to(&path, interval_ms)
+}
+
 fn setting_path() -> io::Result<PathBuf> {
     let local_app_data = std::env::var_os("LOCALAPPDATA").ok_or_else(|| {
         io::Error::new(
@@ -22,6 +34,18 @@ fn setting_path() -> io::Result<PathBuf> {
         )
     })?;
     Ok(PathBuf::from(local_app_data).join("tm").join("speed-unit"))
+}
+
+fn poll_interval_setting_path() -> io::Result<PathBuf> {
+    let local_app_data = std::env::var_os("LOCALAPPDATA").ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::NotFound,
+            "LOCALAPPDATA environment variable is not set",
+        )
+    })?;
+    Ok(PathBuf::from(local_app_data)
+        .join("tm")
+        .join("poll-interval-ms"))
 }
 
 fn load_speed_unit_from(path: &Path) -> io::Result<SpeedUnit> {
@@ -35,6 +59,31 @@ fn load_speed_unit_from(path: &Path) -> io::Result<SpeedUnit> {
 
 fn save_speed_unit_to(path: &Path, unit: SpeedUnit) -> io::Result<()> {
     std::fs::write(path, unit.config_value())
+}
+
+fn load_poll_interval_ms_from(path: &Path) -> io::Result<u64> {
+    let value = match std::fs::read_to_string(path) {
+        Ok(value) => value,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(1000),
+        Err(error) => return Err(error),
+    };
+    let interval_ms = value.trim().parse::<u64>().unwrap_or(1000);
+    Ok(if matches!(interval_ms, 500 | 1000 | 2000 | 5000) {
+        interval_ms
+    } else {
+        1000
+    })
+}
+
+fn save_poll_interval_ms_to(path: &Path, interval_ms: u64) -> io::Result<()> {
+    if matches!(interval_ms, 500 | 1000 | 2000 | 5000) {
+        std::fs::write(path, interval_ms.to_string())
+    } else {
+        Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "unsupported polling interval",
+        ))
+    }
 }
 
 #[cfg(test)]

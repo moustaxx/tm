@@ -84,3 +84,33 @@ fn file_errors_are_returned() {
     assert!(load_speed_unit_from(path.path()).is_err());
     assert!(save_speed_unit_to(path.path(), SpeedUnit::Kilobyte).is_err());
 }
+
+#[test]
+fn polling_interval_defaults_to_one_second() {
+    let path = TempPath::new();
+    assert_eq!(load_poll_interval_ms_from(path.path()).unwrap(), 1000);
+    fs::write(path.path(), "unsupported").unwrap();
+    assert_eq!(load_poll_interval_ms_from(path.path()).unwrap(), 1000);
+}
+
+#[test]
+fn polling_interval_round_trips_supported_values() {
+    let path = TempPath::new();
+    for interval_ms in [500, 1000, 2000, 5000] {
+        save_poll_interval_ms_to(path.path(), interval_ms).unwrap();
+        assert_eq!(
+            fs::read_to_string(path.path()).unwrap(),
+            interval_ms.to_string()
+        );
+        assert_eq!(
+            load_poll_interval_ms_from(path.path()).unwrap(),
+            interval_ms
+        );
+    }
+}
+
+#[test]
+fn unsupported_polling_interval_is_rejected() {
+    let path = TempPath::new();
+    assert!(save_poll_interval_ms_to(path.path(), 750).is_err());
+}
