@@ -68,8 +68,8 @@ fn maps_network_interface_commands() {
 
 #[test]
 fn tracks_menu_when_child_foreground_activation_fails() {
-    let owner = HWND(1usize as *mut _);
-    let foreground = HWND(2usize as *mut _);
+    let owner = HWND(std::ptr::dangling_mut::<u8>().cast());
+    let foreground = HWND(std::ptr::dangling_mut::<u16>().cast());
     let mut activated = None;
     let mut tracked = None;
 
