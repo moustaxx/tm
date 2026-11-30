@@ -1,0 +1,74 @@
+name: CI (version tags)
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: Windows / MSVC
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      CARGO_TERM_COLOR: always
+      TARGET: x86_64-pc-windows-msvc
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+          components: clippy, rustfmt
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Run Clippy
+        run: cargo clippy --locked --all-targets --all-features --target $env:TARGET -- -D warnings
+
+      - name: Run tests
+        run: cargo test --locked --all-targets --all-features --target $env:TARGET
+
+      - name: Build release
+        run: cargo build --release --locked --target $env:TARGET
+
+      - name: Upload executable to GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $asset = "target/$env:TARGET/release/tm.exe"
+          $repo = $env:GITHUB_REPOSITORY
+
+          # Re-running the workflow updates the existing release asset.
+          gh release view $tag --repo $repo *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag $asset --repo $repo --clobber
+          } else {
+            gh release create $tag $asset --repo $repo --title $tag --generate-notes
+          }
+
+          if ($LASTEXITCODE -ne 0) {
+            throw "Failed to publish $asset to GitHub Release $tag."
+          }
+
+      - name: Upload executable as Actions artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tm-windows-x64
+          path: target/x86_64-pc-windows-msvc/release/tm.exe
+          if-no-files-found: error
+          retention-days: 14
+
