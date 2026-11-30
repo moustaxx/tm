@@ -301,7 +301,7 @@ pub fn overlay_window_flags() -> u32 {
 }
 
 fn make_layered_pixels_hittable(pixels: &mut [u8]) {
-    for pixel in pixels.chunks_exact_mut(4) {
+    for pixel in pixels.as_chunks_mut::<4>().0 {
         let alpha = pixel[0].max(pixel[1]).max(pixel[2]).max(MIN_HIT_TEST_ALPHA);
         pixel[0] = alpha;
         pixel[1] = alpha;
@@ -703,13 +703,14 @@ impl OverlayWindow {
                     return Err(error);
                 }
             };
-            if self.taskbar_child && unsafe { IsWindow(self.hwnd) } != 0 {
-                if let Err(code) = set_window_parent(self.hwnd, taskbar_hwnd) {
-                    return Err(TaskbarError::WindowsApi {
-                        function: "SetParent",
-                        code,
-                    });
-                }
+            if self.taskbar_child
+                && unsafe { IsWindow(self.hwnd) } != 0
+                && let Err(code) = set_window_parent(self.hwnd, taskbar_hwnd)
+            {
+                return Err(TaskbarError::WindowsApi {
+                    function: "SetParent",
+                    code,
+                });
             }
             self.taskbar_hwnd = taskbar_hwnd;
         }
@@ -849,12 +850,10 @@ impl OverlayWindow {
                 );
             }
 
-            if should_show {
-                if let Some(title) = self.window_title.as_ref() {
-                    unsafe {
-                        SetWindowTextW(self.hwnd, title.as_ptr());
-                        InvalidateRect(self.hwnd, std::ptr::null(), 1);
-                    }
+            if should_show && let Some(title) = self.window_title.as_ref() {
+                unsafe {
+                    SetWindowTextW(self.hwnd, title.as_ptr());
+                    InvalidateRect(self.hwnd, std::ptr::null(), 1);
                 }
             }
         }

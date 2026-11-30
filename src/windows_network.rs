@@ -31,7 +31,7 @@ struct InterfaceRow {
 fn api_error(function: &'static str, code: WIN32_ERROR) -> NetworkError {
     NetworkError::WindowsApi {
         function,
-        code: code.0 as u32,
+        code: code.0,
     }
 }
 

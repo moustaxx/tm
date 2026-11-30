@@ -2,9 +2,9 @@ use crate::display::SpeedUnit;
 use crate::network::NetworkInterface;
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, MENU_ITEM_FLAGS, MF_CHECKED, MF_POPUP,
-    MF_SEPARATOR, MF_STRING, PostMessageW, SetForegroundWindow, TPM_RETURNCMD, TPM_RIGHTBUTTON,
-    TrackPopupMenu, WM_NULL,
+    AppendMenuW, CreatePopupMenu, DestroyMenu, GetCursorPos, HMENU, MENU_ITEM_FLAGS, MF_CHECKED,
+    MF_POPUP, MF_SEPARATOR, MF_STRING, PostMessageW, SetForegroundWindow, TPM_RETURNCMD,
+    TPM_RIGHTBUTTON, TrackPopupMenu, WM_NULL,
 };
 use windows::core::{Error, PCWSTR, w};
 
@@ -22,6 +22,25 @@ const UNITS: [SpeedUnit; 7] = [
     SpeedUnit::Mebibyte,
 ];
 const POLL_INTERVALS: [u64; 4] = [500, 1000, 2000, 5000];
+
+struct MenuHandles {
+    menu: HMENU,
+    unit_menu: HMENU,
+    poll_interval_menu: HMENU,
+    interface_menu: HMENU,
+    submenu_attached: bool,
+    poll_interval_submenu_attached: bool,
+    interface_submenu_attached: bool,
+}
+
+struct MenuOptions<'a> {
+    owner: HWND,
+    foreground: HWND,
+    current: SpeedUnit,
+    current_poll_interval_ms: u64,
+    current_interface: Option<u32>,
+    interfaces: &'a [NetworkInterface],
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MenuAction {
@@ -86,40 +105,42 @@ pub fn show_context_menu(
         }
     };
 
-    let mut submenu_attached = false;
-    let mut poll_interval_submenu_attached = false;
-    let mut interface_submenu_attached = false;
-    let selection = build_and_track_menu(
+    let mut menus = MenuHandles {
         menu,
         unit_menu,
         poll_interval_menu,
         interface_menu,
-        owner,
-        foreground,
-        current,
-        current_poll_interval_ms,
-        current_interface,
-        interfaces,
-        &mut submenu_attached,
-        &mut poll_interval_submenu_attached,
-        &mut interface_submenu_attached,
+        submenu_attached: false,
+        poll_interval_submenu_attached: false,
+        interface_submenu_attached: false,
+    };
+    let selection = build_and_track_menu(
+        &mut menus,
+        MenuOptions {
+            owner,
+            foreground,
+            current,
+            current_poll_interval_ms,
+            current_interface,
+            interfaces,
+        },
     );
-    if !submenu_attached {
-        if let Err(error) = unsafe { DestroyMenu(unit_menu) } {
-            log_error("destroying speed unit submenu", &error);
-        }
+    if !menus.submenu_attached
+        && let Err(error) = unsafe { DestroyMenu(menus.unit_menu) }
+    {
+        log_error("destroying speed unit submenu", &error);
     }
-    if !poll_interval_submenu_attached {
-        if let Err(error) = unsafe { DestroyMenu(poll_interval_menu) } {
-            log_error("destroying polling interval submenu", &error);
-        }
+    if !menus.poll_interval_submenu_attached
+        && let Err(error) = unsafe { DestroyMenu(menus.poll_interval_menu) }
+    {
+        log_error("destroying polling interval submenu", &error);
     }
-    if !interface_submenu_attached {
-        if let Err(error) = unsafe { DestroyMenu(interface_menu) } {
-            log_error("destroying network interface submenu", &error);
-        }
+    if !menus.interface_submenu_attached
+        && let Err(error) = unsafe { DestroyMenu(menus.interface_menu) }
+    {
+        log_error("destroying network interface submenu", &error);
     }
-    if let Err(error) = unsafe { DestroyMenu(menu) } {
+    if let Err(error) = unsafe { DestroyMenu(menus.menu) } {
         log_error("destroying overlay menu", &error);
     }
 
@@ -133,19 +154,8 @@ pub fn show_context_menu(
 }
 
 fn build_and_track_menu(
-    menu: windows::Win32::UI::WindowsAndMessaging::HMENU,
-    unit_menu: windows::Win32::UI::WindowsAndMessaging::HMENU,
-    poll_interval_menu: windows::Win32::UI::WindowsAndMessaging::HMENU,
-    interface_menu: windows::Win32::UI::WindowsAndMessaging::HMENU,
-    owner: HWND,
-    foreground: HWND,
-    current: SpeedUnit,
-    current_poll_interval_ms: u64,
-    current_interface: Option<u32>,
-    interfaces: &[NetworkInterface],
-    submenu_attached: &mut bool,
-    poll_interval_submenu_attached: &mut bool,
-    interface_submenu_attached: &mut bool,
+    menus: &mut MenuHandles,
+    options: MenuOptions<'_>,
 ) -> Result<Option<MenuAction>, Error> {
     for (index, unit) in UNITS.iter().copied().enumerate() {
         let label = unit
@@ -154,12 +164,12 @@ fn build_and_track_menu(
             .chain(Some(0))
             .collect::<Vec<_>>();
         let mut flags = MF_STRING;
-        if unit == current {
+        if unit == options.current {
             flags |= MF_CHECKED;
         }
         unsafe {
             AppendMenuW(
-                unit_menu,
+                menus.unit_menu,
                 flags,
                 (MENU_COMMAND_FIRST + index as u32) as usize,
                 PCWSTR(label.as_ptr()),
@@ -169,22 +179,22 @@ fn build_and_track_menu(
 
     unsafe {
         AppendMenuW(
-            menu,
+            menus.menu,
             MF_POPUP | MF_STRING,
-            unit_menu.0 as usize,
+            menus.unit_menu.0 as usize,
             w!("Units"),
         )?;
     }
-    *submenu_attached = true;
+    menus.submenu_attached = true;
     for (index, interval_ms) in POLL_INTERVALS.iter().copied().enumerate() {
         let label = format_poll_interval_label(interval_ms);
         let mut flags = MF_STRING;
-        if interval_ms == current_poll_interval_ms {
+        if interval_ms == options.current_poll_interval_ms {
             flags |= MF_CHECKED;
         }
         unsafe {
             AppendMenuW(
-                poll_interval_menu,
+                menus.poll_interval_menu,
                 flags,
                 (POLL_INTERVAL_COMMAND_FIRST + index as u32) as usize,
                 PCWSTR(label.as_ptr()),
@@ -193,41 +203,41 @@ fn build_and_track_menu(
     }
     unsafe {
         AppendMenuW(
-            menu,
+            menus.menu,
             MF_POPUP | MF_STRING,
-            poll_interval_menu.0 as usize,
+            menus.poll_interval_menu.0 as usize,
             w!("Polling interval"),
         )?;
     }
-    *poll_interval_submenu_attached = true;
+    menus.poll_interval_submenu_attached = true;
     let automatic_flags = MF_STRING
-        | if current_interface.is_none() {
+        | if options.current_interface.is_none() {
             MF_CHECKED
         } else {
             MENU_ITEM_FLAGS(0)
         };
     unsafe {
         AppendMenuW(
-            interface_menu,
+            menus.interface_menu,
             automatic_flags,
             INTERFACE_COMMAND_FIRST as usize,
             w!("Automatic"),
         )?;
     }
-    for (index, interface) in interfaces.iter().enumerate() {
+    for (index, interface) in options.interfaces.iter().enumerate() {
         let label = format!("{} ({})", interface.name, interface.index)
             .encode_utf16()
             .chain(Some(0))
             .collect::<Vec<_>>();
         let flags = MF_STRING
-            | if current_interface == Some(interface.index) {
+            | if options.current_interface == Some(interface.index) {
                 MF_CHECKED
             } else {
                 MENU_ITEM_FLAGS(0)
             };
         unsafe {
             AppendMenuW(
-                interface_menu,
+                menus.interface_menu,
                 flags,
                 (INTERFACE_COMMAND_FIRST + index as u32 + 1) as usize,
                 PCWSTR(label.as_ptr()),
@@ -236,16 +246,21 @@ fn build_and_track_menu(
     }
     unsafe {
         AppendMenuW(
-            menu,
+            menus.menu,
             MF_POPUP | MF_STRING,
-            interface_menu.0 as usize,
+            menus.interface_menu.0 as usize,
             w!("Network interface"),
         )?;
     }
-    *interface_submenu_attached = true;
+    menus.interface_submenu_attached = true;
     unsafe {
-        AppendMenuW(menu, MF_SEPARATOR, 0, w!(""))?;
-        AppendMenuW(menu, MF_STRING, MENU_COMMAND_EXIT as usize, w!("Exit"))?;
+        AppendMenuW(menus.menu, MF_SEPARATOR, 0, w!(""))?;
+        AppendMenuW(
+            menus.menu,
+            MF_STRING,
+            MENU_COMMAND_EXIT as usize,
+            w!("Exit"),
+        )?;
     }
 
     let mut position = POINT::default();
@@ -253,12 +268,12 @@ fn build_and_track_menu(
         GetCursorPos(&mut position)?;
     }
     let command = track_menu_with_owner(
-        owner,
-        foreground,
+        options.owner,
+        options.foreground,
         |foreground| unsafe { SetForegroundWindow(foreground) }.as_bool(),
         |menu_owner| unsafe {
             TrackPopupMenu(
-                menu,
+                menus.menu,
                 TPM_RETURNCMD | TPM_RIGHTBUTTON,
                 position.x,
                 position.y,
@@ -268,10 +283,14 @@ fn build_and_track_menu(
             )
         },
     );
-    if let Err(error) = unsafe { PostMessageW(Some(owner), WM_NULL, WPARAM(0), LPARAM(0)) } {
+    if let Err(error) = unsafe { PostMessageW(Some(options.owner), WM_NULL, WPARAM(0), LPARAM(0)) }
+    {
         log_error("closing overlay menu", &error);
     }
-    Ok(menu_action_from_command(command.0 as u32, interfaces))
+    Ok(menu_action_from_command(
+        command.0 as u32,
+        options.interfaces,
+    ))
 }
 
 fn track_menu_with_owner<T>(
