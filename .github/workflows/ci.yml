@@ -31,11 +31,10 @@ jobs:
           targets: x86_64-pc-windows-msvc
           components: clippy, rustfmt
 
-      - name: Check formatting
-        run: cargo fmt --all -- --check
-
-      - name: Run Clippy
-        run: cargo clippy --locked --all-targets --all-features --target $env:TARGET -- -D warnings
+      - name: Cache Cargo dependencies and build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: windows-msvc-stable
 
       - name: Run tests
         run: cargo test --locked --all-targets --all-features --target $env:TARGET
@@ -71,4 +70,3 @@ jobs:
           path: target/x86_64-pc-windows-msvc/release/tm.exe
           if-no-files-found: error
           retention-days: 14
-
