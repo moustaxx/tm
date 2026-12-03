@@ -264,3 +264,11 @@ fn overlay_size_is_tall_enough_for_two_lines() {
         }
     );
 }
+
+#[test]
+fn overlay_height_grows_with_font_size_and_picker_respects_taskbar_height() {
+    assert_eq!(overlay_size_for_font(90).height, 32);
+    assert_eq!(overlay_size_for_font(120).height, 40);
+    assert_eq!(max_font_size_points(40, 96), 15);
+    assert_eq!(max_font_size_points(40, 144), 10);
+}

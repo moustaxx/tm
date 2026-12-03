@@ -29,7 +29,6 @@ fn maps_unit_submenu_and_exit_commands() {
         menu_action_from_command(1009, &[]),
         Some(MenuAction::ToggleHideWhenIdle)
     );
-    assert_eq!(menu_action_from_command(1010, &[]), None);
 }
 
 #[test]
@@ -71,6 +70,14 @@ fn maps_network_interface_commands() {
     assert_eq!(
         menu_action_from_command(INTERFACE_COMMAND_FIRST + 3, &interfaces),
         None
+    );
+}
+
+#[test]
+fn maps_choose_font_command() {
+    assert_eq!(
+        menu_action_from_command(MENU_COMMAND_CHOOSE_FONT, &[]),
+        Some(MenuAction::ChooseFont)
     );
 }
 

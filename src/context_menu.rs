@@ -12,6 +12,7 @@ const MENU_COMMAND_FIRST: u32 = 1000;
 const MENU_COMMAND_EXIT: u32 = MENU_COMMAND_FIRST + 7;
 const MENU_COMMAND_AUTOMATIC_POSITION: u32 = MENU_COMMAND_FIRST + 8;
 const MENU_COMMAND_HIDE_WHEN_IDLE: u32 = MENU_COMMAND_FIRST + 9;
+const MENU_COMMAND_CHOOSE_FONT: u32 = MENU_COMMAND_FIRST + 10;
 const POLL_INTERVAL_COMMAND_FIRST: u32 = 1100;
 const INTERFACE_COMMAND_FIRST: u32 = 1200;
 const UNITS: [SpeedUnit; 7] = [
@@ -49,6 +50,7 @@ struct MenuOptions<'a> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MenuAction {
     SelectSpeedUnit(SpeedUnit),
+    ChooseFont,
     SelectPollInterval(u64),
     SelectInterface(Option<u32>),
     ToggleAutomaticPosition,
@@ -112,7 +114,6 @@ pub fn show_context_menu(
             return None;
         }
     };
-
     let mut menus = MenuHandles {
         menu,
         unit_menu,
@@ -264,6 +265,12 @@ fn build_and_track_menu(
     }
     menus.interface_submenu_attached = true;
     unsafe {
+        AppendMenuW(
+            menus.menu,
+            MF_STRING,
+            MENU_COMMAND_CHOOSE_FONT as usize,
+            w!("Choose font..."),
+        )?;
         AppendMenuW(menus.menu, MF_SEPARATOR, 0, w!(""))?;
         AppendMenuW(
             menus.menu,
@@ -341,6 +348,8 @@ fn track_menu_with_owner<T>(
 fn menu_action_from_command(id: u32, interfaces: &[NetworkInterface]) -> Option<MenuAction> {
     if id == MENU_COMMAND_EXIT {
         Some(MenuAction::Exit)
+    } else if id == MENU_COMMAND_CHOOSE_FONT {
+        Some(MenuAction::ChooseFont)
     } else if id == MENU_COMMAND_AUTOMATIC_POSITION {
         Some(MenuAction::ToggleAutomaticPosition)
     } else if id == MENU_COMMAND_HIDE_WHEN_IDLE {

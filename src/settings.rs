@@ -2,6 +2,25 @@ use crate::display::SpeedUnit;
 use std::io;
 use std::path::{Path, PathBuf};
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct OverlayFont {
+    pub family: String,
+    pub point_size_tenths: i32,
+    pub weight: i32,
+    pub italic: bool,
+}
+
+impl Default for OverlayFont {
+    fn default() -> Self {
+        Self {
+            family: "Segoe UI".to_owned(),
+            point_size_tenths: 90,
+            weight: 400,
+            italic: false,
+        }
+    }
+}
+
 pub fn load_speed_unit() -> io::Result<SpeedUnit> {
     load_speed_unit_from(&setting_path()?)
 }
@@ -12,6 +31,18 @@ pub fn save_speed_unit(unit: SpeedUnit) -> io::Result<()> {
         std::fs::create_dir_all(directory)?;
     }
     save_speed_unit_to(&path, unit)
+}
+
+pub fn load_overlay_font() -> io::Result<OverlayFont> {
+    load_overlay_font_from(&overlay_font_setting_path()?)
+}
+
+pub fn save_overlay_font(font: &OverlayFont) -> io::Result<()> {
+    let path = overlay_font_setting_path()?;
+    if let Some(directory) = path.parent() {
+        std::fs::create_dir_all(directory)?;
+    }
+    save_overlay_font_to(&path, font)
 }
 
 pub fn load_poll_interval_ms() -> io::Result<u64> {
@@ -92,6 +123,16 @@ fn poll_interval_setting_path() -> io::Result<PathBuf> {
         .join("poll-interval-ms"))
 }
 
+fn overlay_font_setting_path() -> io::Result<PathBuf> {
+    let local_app_data = std::env::var_os("LOCALAPPDATA").ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::NotFound,
+            "LOCALAPPDATA environment variable is not set",
+        )
+    })?;
+    Ok(PathBuf::from(local_app_data).join("tm").join("font-family"))
+}
+
 fn network_interface_setting_path() -> io::Result<PathBuf> {
     let local_app_data = std::env::var_os("LOCALAPPDATA").ok_or_else(|| {
         io::Error::new(
@@ -139,6 +180,44 @@ fn load_speed_unit_from(path: &Path) -> io::Result<SpeedUnit> {
 
 fn save_speed_unit_to(path: &Path, unit: SpeedUnit) -> io::Result<()> {
     std::fs::write(path, unit.config_value())
+}
+
+fn load_overlay_font_from(path: &Path) -> io::Result<OverlayFont> {
+    let value = match std::fs::read_to_string(path) {
+        Ok(value) => value,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(OverlayFont::default()),
+        Err(error) => return Err(error),
+    };
+    let mut lines = value.lines();
+    let family = lines.next().unwrap_or_default().trim();
+    let mut font = OverlayFont::default();
+    if !family.is_empty() {
+        font.family = family.to_owned();
+    }
+    if let Some(point_size_tenths) = lines.next().and_then(|value| value.parse::<i32>().ok())
+        && (40..=720).contains(&point_size_tenths)
+    {
+        font.point_size_tenths = point_size_tenths;
+    }
+    if let Some(weight) = lines.next().and_then(|value| value.parse::<i32>().ok())
+        && (0..=1000).contains(&weight)
+    {
+        font.weight = weight;
+    }
+    if let Some(italic) = lines.next() {
+        font.italic = italic.trim() == "true";
+    }
+    Ok(font)
+}
+
+fn save_overlay_font_to(path: &Path, font: &OverlayFont) -> io::Result<()> {
+    std::fs::write(
+        path,
+        format!(
+            "{}\n{}\n{}\n{}\n",
+            font.family, font.point_size_tenths, font.weight, font.italic
+        ),
+    )
 }
 
 fn load_poll_interval_ms_from(path: &Path) -> io::Result<u64> {

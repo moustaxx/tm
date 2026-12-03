@@ -7,9 +7,10 @@ use tm::{
     display::{SpeedUnit, format_rate_with_unit},
     network::calculate_rate,
     settings::{
-        load_hide_when_idle, load_network_interface, load_overlay_position, load_poll_interval_ms,
-        load_speed_unit, save_hide_when_idle, save_network_interface, save_overlay_position,
-        save_poll_interval_ms, save_speed_unit,
+        OverlayFont, load_hide_when_idle, load_network_interface, load_overlay_font,
+        load_overlay_position, load_poll_interval_ms, load_speed_unit, save_hide_when_idle,
+        save_network_interface, save_overlay_font, save_overlay_position, save_poll_interval_ms,
+        save_speed_unit,
     },
     taskbar::{
         OverlayWindow, WM_OVERLAY_CONTEXT_MENU, WM_OVERLAY_DRAG_MOVED, WM_OVERLAY_DRAG_STARTED,
@@ -68,6 +69,13 @@ fn main() {
             SpeedUnit::Auto
         }
     };
+    let mut current_font = match load_overlay_font() {
+        Ok(font) => font,
+        Err(error) => {
+            debug(&format!("tm: overlay font load failed: {error:?}"));
+            OverlayFont::default()
+        }
+    };
     let mut poll_interval_ms = match load_poll_interval_ms() {
         Ok(interval_ms) => interval_ms,
         Err(error) => {
@@ -98,7 +106,7 @@ fn main() {
             false
         }
     };
-    let mut overlay = match OverlayWindow::create(manual_position) {
+    let mut overlay = match OverlayWindow::create(manual_position, &current_font) {
         Ok(window) => Some(window),
         Err(error) => {
             debug(&format!("tm: taskbar lookup failed: {error:?}"));
@@ -153,6 +161,21 @@ fn main() {
                                 window.set_rates("--", "--");
                             }
                         }
+                        Some(MenuAction::ChooseFont) => match window.choose_font(&current_font) {
+                            Ok(Some(font)) => {
+                                current_font = font;
+                                if let Err(error) = save_overlay_font(&current_font) {
+                                    debug(&format!("tm: overlay font save failed: {error:?}"));
+                                }
+                                if let Err(error) = window.set_font(&current_font) {
+                                    debug(&format!("tm: overlay font update failed: {error:?}"));
+                                }
+                            }
+                            Ok(None) => {}
+                            Err(error) => {
+                                debug(&format!("tm: font picker failed: {error:?}"));
+                            }
+                        },
                         Some(MenuAction::SelectPollInterval(interval_ms)) => {
                             poll_interval_ms = interval_ms;
                             last_sample = Instant::now();
@@ -302,7 +325,7 @@ fn main() {
                     debug(&format!("tm: taskbar sync failed: {error:?}"));
                 }
             } else {
-                match OverlayWindow::create(manual_position) {
+                match OverlayWindow::create(manual_position, &current_font) {
                     Ok(mut window) => {
                         window.set_hide_when_idle(hide_when_idle);
                         window.set_traffic_active(traffic_active);

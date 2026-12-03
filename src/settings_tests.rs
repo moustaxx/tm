@@ -86,6 +86,34 @@ fn file_errors_are_returned() {
 }
 
 #[test]
+fn overlay_font_defaults_to_segoe_ui_and_round_trips() {
+    let path = TempPath::new();
+    assert_eq!(
+        load_overlay_font_from(path.path()).unwrap(),
+        OverlayFont::default()
+    );
+
+    let font = OverlayFont {
+        family: "A font with spaces".to_owned(),
+        point_size_tenths: 125,
+        weight: 700,
+        italic: true,
+    };
+    save_overlay_font_to(path.path(), &font).unwrap();
+    assert_eq!(load_overlay_font_from(path.path()).unwrap(), font);
+}
+
+#[test]
+fn invalid_overlay_font_options_use_defaults() {
+    let path = TempPath::new();
+    fs::write(path.path(), " \ninvalid\n2000\ninvalid\n").unwrap();
+    assert_eq!(
+        load_overlay_font_from(path.path()).unwrap(),
+        OverlayFont::default()
+    );
+}
+
+#[test]
 fn polling_interval_defaults_to_one_second() {
     let path = TempPath::new();
     assert_eq!(load_poll_interval_ms_from(path.path()).unwrap(), 1000);

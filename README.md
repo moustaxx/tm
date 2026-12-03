@@ -21,8 +21,10 @@ Run `target\release\tm.exe`. It does not request administrator elevation.
 - Sampling or Windows API failures show `--` instead of pretending that traffic is zero.
 - The overlay synchronizes with the primary taskbar about every 100 ms and follows taskbar and
   notification-area geometry.
-- Download and upload rates are shown on separate right-aligned lines with `↓` and `↑` arrows
-  in Segoe UI.
+- Download and upload rates are shown on separate right-aligned lines with `↓` and `↑` arrows.
+- Choose a font family, size, and style with the native Windows font picker. The font size is
+  limited to what fits the taskbar. The selection is saved under `%LOCALAPPDATA%\tm\font-family`
+  and restored when the app starts.
 - Right-click anywhere inside the overlay rectangle to open its menu. Choose a unit from the
   `Units` submenu or `Exit` to close the program. The selected unit is saved under
   `%LOCALAPPDATA%\tm\speed-unit` and restored when the app starts.

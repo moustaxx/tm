@@ -1,7 +1,8 @@
 use crate::context_menu::{self, MenuAction};
 use crate::display::SpeedUnit;
 use crate::network::NetworkInterface;
-use std::cell::Cell;
+use crate::settings::OverlayFont;
+use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use windows::Win32::Foundation::HWND;
 
@@ -30,6 +31,7 @@ pub struct TaskbarGeometry {
 pub enum TaskbarError {
     TaskbarNotFound,
     WindowsApi { function: &'static str, code: u32 },
+    InvalidFontSelection,
 }
 
 #[derive(Clone, Copy)]
@@ -118,6 +120,43 @@ struct AppBarData {
     lparam: isize,
 }
 
+#[repr(C)]
+struct LogFontW {
+    height: i32,
+    width: i32,
+    escapement: i32,
+    orientation: i32,
+    weight: i32,
+    italic: u8,
+    underline: u8,
+    strike_out: u8,
+    char_set: u8,
+    out_precision: u8,
+    clip_precision: u8,
+    quality: u8,
+    pitch_and_family: u8,
+    face_name: [u16; 32],
+}
+
+#[repr(C)]
+struct ChooseFontW {
+    size: u32,
+    owner: isize,
+    dc: isize,
+    log_font: *mut LogFontW,
+    point_size: i32,
+    flags: u32,
+    color: u32,
+    custom_data: isize,
+    hook: *const c_void,
+    template_name: *const u16,
+    instance: isize,
+    style: *mut u16,
+    font_type: u16,
+    size_min: i32,
+    size_max: i32,
+}
+
 #[link(name = "user32")]
 unsafe extern "system" {
     fn FindWindowW(class_name: *const u16, window_name: *const u16) -> isize;
@@ -196,6 +235,12 @@ unsafe extern "system" {
     ) -> i32;
 }
 
+#[link(name = "comdlg32")]
+unsafe extern "system" {
+    fn ChooseFontW(choose_font: *mut ChooseFontW) -> i32;
+    fn CommDlgExtendedError() -> u32;
+}
+
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn OutputDebugStringW(text: *const u16);
@@ -256,6 +301,10 @@ const BI_RGB: u32 = 0;
 const ULW_ALPHA: u32 = 0x2;
 const AC_SRC_OVER: u8 = 0;
 const AC_SRC_ALPHA: u8 = 1;
+const CF_SCREENFONTS: u32 = 0x0000_0001;
+const CF_INITTOLOGFONTSTRUCT: u32 = 0x0000_0040;
+const CF_LIMITSIZE: u32 = 0x0000_2000;
+const CF_NOVERTFONTS: u32 = 0x0100_0000;
 // Keep transparent gaps in the overlay's hit-test region.
 const MIN_HIT_TEST_ALPHA: u8 = 1;
 const NOTIFICATION_AREA_GAP: i32 = 8;
@@ -290,10 +339,52 @@ struct OverlayDrag {
 thread_local! {
     static OVERLAY_DRAG: Cell<Option<OverlayDrag>> = const { Cell::new(None) };
     static OVERLAY_DRAG_ENABLED: Cell<bool> = const { Cell::new(false) };
+    static OVERLAY_FONT: RefCell<OverlayFont> = RefCell::new(OverlayFont::default());
 }
 
 fn wide(value: &str) -> Vec<u16> {
     value.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+fn overlay_font_height(point_size_tenths: i32, dpi: u32) -> i32 {
+    -((point_size_tenths.max(1) as f64 * dpi.max(96) as f64 / 720.0).round() as i32).max(1)
+}
+
+fn create_overlay_font(dpi: u32) -> isize {
+    OVERLAY_FONT.with(|font| {
+        let font = font.borrow();
+        let font_name = wide(&font.family);
+        unsafe {
+            CreateFontW(
+                overlay_font_height(font.point_size_tenths, dpi),
+                0,
+                0,
+                0,
+                font.weight,
+                u32::from(font.italic),
+                0,
+                0,
+                1,
+                0,
+                0,
+                4,
+                0,
+                font_name.as_ptr(),
+            )
+        }
+    })
+}
+
+fn max_font_size_points(taskbar_height: i32, dpi: u32) -> i32 {
+    let logical_height = taskbar_height.max(1) as f64 * 96.0 / dpi.max(96) as f64;
+    ((logical_height * 3.0 / 8.0).floor() as i32).clamp(4, 72)
+}
+
+fn overlay_size_for_font(point_size_tenths: i32) -> Size {
+    let mut size = overlay_size(96);
+    let line_height = (point_size_tenths.max(1) as f64 * 96.0 / 720.0).ceil() as i32;
+    size.height = size.height.max(line_height * 2 + 8);
+    size
 }
 
 fn measure_overlay_text_width(hwnd: isize, text: &[u16]) -> Option<i32> {
@@ -304,26 +395,7 @@ fn measure_overlay_text_width(hwnd: isize, text: &[u16]) -> Option<i32> {
     }
 
     let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96);
-    let font_height = -((12.0 * (dpi as f64 / 96.0)).round() as i32);
-    let font_name = wide("Segoe UI");
-    let font = unsafe {
-        CreateFontW(
-            font_height,
-            0,
-            0,
-            0,
-            400,
-            0,
-            0,
-            0,
-            1,
-            0,
-            0,
-            4,
-            0,
-            font_name.as_ptr(),
-        )
-    };
+    let font = create_overlay_font(dpi);
     if font == 0 {
         log_last_win32_error("CreateFontW");
         unsafe { ReleaseDC(hwnd, hdc) };
@@ -736,24 +808,7 @@ fn paint_overlay(hwnd: isize) {
         GetWindowTextW(hwnd, text.as_mut_ptr(), length + 1);
         let full_text = String::from_utf16_lossy(&text[..length as usize]);
         let mut lines = full_text.split('\n');
-        let font_height = -((12.0 * (GetDpiForWindow(hwnd) as f64 / 96.0)).round() as i32);
-        let font_name = wide("Segoe UI");
-        let font = CreateFontW(
-            font_height,
-            0,
-            0,
-            0,
-            400,
-            0,
-            0,
-            0,
-            1,
-            0,
-            0,
-            4,
-            0,
-            font_name.as_ptr(),
-        );
+        let font = create_overlay_font(GetDpiForWindow(hwnd));
         let old_font = SelectObject(memory_dc, font);
         let line_height = height / 2;
         let manual_position = OVERLAY_DRAG_ENABLED.with(Cell::get);
@@ -948,9 +1003,10 @@ pub struct OverlayWindow {
 }
 
 impl OverlayWindow {
-    pub fn create(manual_position: Option<i32>) -> Result<Self, TaskbarError> {
+    pub fn create(manual_position: Option<i32>, font: &OverlayFont) -> Result<Self, TaskbarError> {
         unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
         OVERLAY_DRAG_ENABLED.with(|enabled| enabled.set(manual_position.is_some()));
+        OVERLAY_FONT.with(|current| *current.borrow_mut() = font.clone());
         let taskbar_hwnd = find_taskbar_hwnd()?;
         let (hwnd, taskbar_child) = create_overlay_window(taskbar_hwnd)?;
         let mut window = Self {
@@ -1012,6 +1068,106 @@ impl OverlayWindow {
             hide_when_idle,
             interfaces,
         )
+    }
+
+    pub fn choose_font(
+        &self,
+        current_font: &OverlayFont,
+    ) -> Result<Option<OverlayFont>, TaskbarError> {
+        let mut taskbar_rect = WinRect {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        };
+        if unsafe { GetWindowRect(self.taskbar_hwnd, &mut taskbar_rect) } == 0 {
+            return Err(TaskbarError::WindowsApi {
+                function: "GetWindowRect",
+                code: std::io::Error::last_os_error().raw_os_error().unwrap_or(0) as u32,
+            });
+        }
+        let dpi = unsafe { GetDpiForWindow(self.taskbar_hwnd) }.max(96);
+        let max_size = max_font_size_points(taskbar_rect.bottom - taskbar_rect.top, dpi);
+        let mut log_font = LogFontW {
+            height: overlay_font_height(current_font.point_size_tenths, dpi),
+            width: 0,
+            escapement: 0,
+            orientation: 0,
+            weight: current_font.weight,
+            italic: u8::from(current_font.italic),
+            underline: 0,
+            strike_out: 0,
+            char_set: 1,
+            out_precision: 0,
+            clip_precision: 0,
+            quality: 4,
+            pitch_and_family: 0,
+            face_name: [0; 32],
+        };
+        let face_name_capacity = log_font.face_name.len() - 1;
+        for (destination, source) in log_font
+            .face_name
+            .iter_mut()
+            .take(face_name_capacity)
+            .zip(current_font.family.encode_utf16())
+        {
+            *destination = source;
+        }
+
+        let mut dialog = ChooseFontW {
+            size: std::mem::size_of::<ChooseFontW>() as u32,
+            owner: self.hwnd,
+            dc: 0,
+            log_font: &mut log_font,
+            point_size: current_font.point_size_tenths.clamp(40, max_size * 10),
+            flags: CF_SCREENFONTS | CF_INITTOLOGFONTSTRUCT | CF_LIMITSIZE | CF_NOVERTFONTS,
+            color: 0,
+            custom_data: 0,
+            hook: std::ptr::null(),
+            template_name: std::ptr::null(),
+            instance: 0,
+            style: std::ptr::null_mut(),
+            font_type: 0,
+            size_min: 4,
+            size_max: max_size,
+        };
+        if unsafe { ChooseFontW(&mut dialog) } == 0 {
+            let code = unsafe { CommDlgExtendedError() };
+            if code == 0 {
+                return Ok(None);
+            }
+            return Err(TaskbarError::WindowsApi {
+                function: "ChooseFontW",
+                code,
+            });
+        }
+
+        let length = log_font
+            .face_name
+            .iter()
+            .position(|character| *character == 0)
+            .unwrap_or(log_font.face_name.len());
+        let family = String::from_utf16_lossy(&log_font.face_name[..length]);
+        if family.is_empty() {
+            return Err(TaskbarError::InvalidFontSelection);
+        }
+        Ok(Some(OverlayFont {
+            family,
+            point_size_tenths: dialog.point_size.clamp(40, max_size * 10),
+            weight: log_font.weight.clamp(0, 1000),
+            italic: log_font.italic != 0,
+        }))
+    }
+
+    pub fn set_font(&mut self, font: &OverlayFont) -> Result<(), TaskbarError> {
+        OVERLAY_FONT.with(|current| *current.borrow_mut() = font.clone());
+        if self.manual_position.is_some()
+            && let Some(title) = self.window_title.clone()
+        {
+            self.update_manual_width(&title);
+        }
+        unsafe { InvalidateRect(self.hwnd, std::ptr::null(), 1) };
+        self.sync_taskbar()
     }
 
     pub fn set_hide_when_idle(&mut self, hide_when_idle: bool) {
@@ -1211,7 +1367,8 @@ impl OverlayWindow {
             },
             dpi,
         };
-        let mut size = overlay_size(dpi);
+        let point_size_tenths = OVERLAY_FONT.with(|font| font.borrow().point_size_tenths);
+        let mut size = overlay_size_for_font(point_size_tenths);
         if self.manual_position.is_some() {
             size.width = self.manual_width;
         }
