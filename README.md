@@ -1,36 +1,41 @@
 # tm
 
-`tm` is a Windows 11-only taskbar traffic monitor written in Rust. It shows compact upload and
-download rates beside the primary taskbar clock.
+`tm` is a lightweight network traffic monitor for the Windows 11 taskbar. It displays
+download and upload rates beside the primary taskbar clock and does not require
+administrator privileges.
 
-## Build
+## Features
 
-Open a Visual Studio 2022/2026 developer environment with the MSVC toolchain and run:
+- Samples network traffic at a configurable interval of 500 ms, 1 s, 2 s, or 5 s
+  (1 s by default).
+- Automatically selects an active network interface using the default IPv4 and IPv6
+  routes, or lets you choose an adapter.
+- Shows download and upload rates on separate lines, with selectable units.
+- Lets you choose the font and adjust the overlay position, visibility, and movement
+  from the context menu.
+- Follows taskbar geometry, hides with an auto-hidden taskbar, and retries discovery
+  after Explorer restarts.
+- Clears the rate baseline when an interface or its counters reset. Sampling and
+  Windows API failures are shown as `--`, not as zero traffic.
+
+## Build and run
+
+You need Rust and the MSVC C++ build tools. From a Visual Studio developer
+environment, run:
 
 ```powershell
 cargo build --release
+.\target\release\tm.exe
 ```
 
-Run `target\release\tm.exe`. It does not request administrator elevation.
+## Settings
 
-## Behavior
+Right-click the overlay to open its context menu. Use it to change speed units,
+the polling interval, the network interface, font, and overlay behavior.
 
-- Network counters are sampled every 500 ms to 5 seconds, with 1 second as the default.
-- Default IPv4 and IPv6 routes are used to select the active interfaces automatically.
-- Interface and counter resets clear the rate baseline rather than showing a false spike.
-- Sampling or Windows API failures show `--` instead of pretending that traffic is zero.
-- The overlay synchronizes with the primary taskbar about every 100 ms and follows taskbar and
-  notification-area geometry.
-- Download and upload rates are shown on separate right-aligned lines with `↓` and `↑` arrows.
-- Choose a font family, size, and style with the native Windows font picker. The font size is
-  limited to what fits the taskbar. The selection is saved in
-  `%LOCALAPPDATA%\tm\config.json` and restored when the app starts.
-- Right-click anywhere inside the overlay rectangle to open its menu. Choose a unit from the
-  `Units` submenu or `Exit` to close the program. The selected unit is saved in
-  `%LOCALAPPDATA%\tm\config.json` and restored when the app starts.
-- Choose `Automatic` or a specific adapter from the `Network interface` submenu. The selection is
-  saved in `%LOCALAPPDATA%\tm\config.json` and restored when the app starts.
-- It hides with the taskbar when auto-hide is enabled and retries taskbar discovery after
-  Explorer restarts.
+Settings are saved to `%LOCALAPPDATA%\tm\config.json` and restored when the
+application starts.
+
+## Note
 
 Windows taskbar internals may change between Windows updates.
