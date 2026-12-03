@@ -4,6 +4,8 @@
 download and upload rates beside the primary taskbar clock and does not require
 administrator privileges.
 
+![](./images/meter.jpg)
+
 ## Features
 
 - Samples network traffic at a configurable interval of 500 ms, 1 s, 2 s, or 5 s
