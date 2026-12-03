@@ -21,7 +21,11 @@ fn maps_unit_submenu_and_exit_commands() {
         );
     }
     assert_eq!(menu_action_from_command(1007, &[]), Some(MenuAction::Exit));
-    assert_eq!(menu_action_from_command(1008, &[]), None);
+    assert_eq!(
+        menu_action_from_command(1008, &[]),
+        Some(MenuAction::ToggleAutomaticPosition)
+    );
+    assert_eq!(menu_action_from_command(1009, &[]), None);
 }
 
 #[test]

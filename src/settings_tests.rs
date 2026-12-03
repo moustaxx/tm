@@ -135,3 +135,30 @@ fn invalid_network_interface_setting_defaults_to_automatic() {
     fs::write(path.path(), "invalid").unwrap();
     assert_eq!(load_network_interface_from(path.path()).unwrap(), None);
 }
+
+#[test]
+fn overlay_position_defaults_to_automatic_and_round_trips() {
+    let path = TempPath::new();
+    assert_eq!(load_overlay_position_from(path.path()).unwrap(), None);
+
+    save_overlay_position_to(path.path(), Some(123)).unwrap();
+    assert_eq!(fs::read_to_string(path.path()).unwrap(), "123");
+    assert_eq!(load_overlay_position_from(path.path()).unwrap(), Some(123));
+
+    save_overlay_position_to(path.path(), None).unwrap();
+    assert_eq!(load_overlay_position_from(path.path()).unwrap(), None);
+
+    fs::write(path.path(), "123,8").unwrap();
+    assert_eq!(load_overlay_position_from(path.path()).unwrap(), Some(123));
+}
+
+#[test]
+fn invalid_overlay_positions_default_to_automatic() {
+    let path = TempPath::new();
+    for value in ["invalid", "-1,4", "-1", "x,4", "1,2,3"] {
+        fs::write(path.path(), value).unwrap();
+        assert_eq!(load_overlay_position_from(path.path()).unwrap(), None);
+    }
+
+    assert!(save_overlay_position_to(path.path(), Some(-1)).is_err());
+}

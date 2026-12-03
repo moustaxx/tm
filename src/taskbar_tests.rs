@@ -87,6 +87,93 @@ fn places_overlay_on_bottom_taskbar_at_150_percent_dpi() {
 }
 
 #[test]
+fn manually_positions_overlay_horizontally_within_taskbar_bounds() {
+    let geometry = TaskbarGeometry {
+        taskbar: Rect {
+            left: -1920,
+            top: 1040,
+            right: 0,
+            bottom: 1080,
+        },
+        notification_area: Rect {
+            left: -360,
+            top: 1040,
+            right: 0,
+            bottom: 1080,
+        },
+        dpi: 96,
+    };
+    let overlay = calculate_manual_overlay_rect(
+        &geometry,
+        Size {
+            width: 180,
+            height: 32,
+        },
+        640,
+    );
+    assert_eq!(
+        overlay,
+        Rect {
+            left: -1280,
+            top: 1044,
+            right: -1100,
+            bottom: 1076,
+        }
+    );
+
+    let clamped = calculate_manual_overlay_rect(
+        &geometry,
+        Size {
+            width: 180,
+            height: 32,
+        },
+        i32::MAX,
+    );
+    assert_eq!(clamped.right, geometry.taskbar.right);
+    assert_eq!(clamped.top, geometry.taskbar.top + 4);
+    assert_eq!(clamped.bottom, geometry.taskbar.top + 36);
+}
+
+#[test]
+fn manual_overlay_width_expands_to_the_right() {
+    let geometry = TaskbarGeometry {
+        taskbar: Rect {
+            left: 100,
+            top: 1040,
+            right: 1100,
+            bottom: 1080,
+        },
+        notification_area: Rect {
+            left: 900,
+            top: 1040,
+            right: 1100,
+            bottom: 1080,
+        },
+        dpi: 96,
+    };
+    let narrow = calculate_manual_overlay_rect(
+        &geometry,
+        Size {
+            width: 120,
+            height: 32,
+        },
+        200,
+    );
+    let wide = calculate_manual_overlay_rect(
+        &geometry,
+        Size {
+            width: 240,
+            height: 32,
+        },
+        200,
+    );
+
+    assert_eq!(narrow.left, wide.left);
+    assert!(wide.right > narrow.right);
+    assert_eq!(narrow.top, wide.top);
+}
+
+#[test]
 fn keeps_overlay_hidden_for_auto_hidden_taskbar_bounds() {
     assert!(!should_show_overlay(true, 2, true));
     assert!(should_show_overlay(true, 40, true));

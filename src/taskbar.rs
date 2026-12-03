@@ -1,6 +1,7 @@
 use crate::context_menu::{self, MenuAction};
 use crate::display::SpeedUnit;
 use crate::network::NetworkInterface;
+use std::cell::Cell;
 use std::ffi::c_void;
 use windows::Win32::Foundation::HWND;
 
@@ -128,6 +129,8 @@ unsafe extern "system" {
     ) -> isize;
     fn PostMessageW(hwnd: isize, message: u32, wparam: usize, lparam: isize) -> i32;
     fn GetWindowRect(hwnd: isize, rect: *mut WinRect) -> i32;
+    fn GetCursorPos(point: *mut WinPoint) -> i32;
+    fn GetParent(hwnd: isize) -> isize;
     fn GetWindowLongW(hwnd: isize, index: i32) -> i32;
     fn SetWindowLongW(hwnd: isize, index: i32, value: i32) -> i32;
     fn SetParent(hwnd: isize, parent: isize) -> isize;
@@ -173,6 +176,9 @@ unsafe extern "system" {
         height: i32,
         flags: u32,
     ) -> i32;
+    fn SetCapture(hwnd: isize) -> isize;
+    fn GetCapture() -> isize;
+    fn ReleaseCapture() -> i32;
     fn GetModuleHandleW(name: *const u16) -> isize;
     fn SetProcessDpiAwarenessContext(context: isize) -> i32;
     fn GetDC(hwnd: isize) -> isize;
@@ -216,6 +222,7 @@ unsafe extern "system" {
         face_name: *const u16,
     ) -> isize;
     fn SelectObject(hdc: isize, object: isize) -> isize;
+    fn GetTextExtentPoint32W(hdc: isize, text: *const u16, length: i32, size: *mut WinSize) -> i32;
     fn CreateCompatibleDC(hdc: isize) -> isize;
     fn DeleteDC(hdc: isize) -> i32;
     fn CreateDIBSection(
@@ -235,8 +242,15 @@ unsafe extern "system" {
 }
 
 const WM_PAINT: u32 = 15;
+const WM_LBUTTONDOWN: u32 = 0x0201;
+const WM_LBUTTONUP: u32 = 0x0202;
+const WM_MOUSEMOVE: u32 = 0x0200;
+const WM_CAPTURECHANGED: u32 = 0x0215;
 const WM_RBUTTONUP: u32 = 0x0205;
 pub const WM_OVERLAY_CONTEXT_MENU: u32 = 0x8001;
+pub const WM_OVERLAY_DRAG_STARTED: u32 = 0x8002;
+pub const WM_OVERLAY_POSITION_CHANGED: u32 = 0x8003;
+pub const WM_OVERLAY_DRAG_MOVED: u32 = 0x8004;
 const DIB_RGB_COLORS: u32 = 0;
 const BI_RGB: u32 = 0;
 const ULW_ALPHA: u32 = 0x2;
@@ -247,11 +261,13 @@ const MIN_HIT_TEST_ALPHA: u8 = 1;
 const NOTIFICATION_AREA_GAP: i32 = 8;
 const DT_SINGLELINE: u32 = 0x20;
 const DT_VCENTER: u32 = 0x4;
+const DT_LEFT: u32 = 0;
 const DT_RIGHT: u32 = 0x2;
 const TRANSPARENT: i32 = 1;
 const SW_HIDE: i32 = 0;
 const SW_SHOWNOACTIVATE: i32 = 4;
 const SWP_NOACTIVATE: u32 = 0x10;
+const SWP_NOZORDER: u32 = 0x4;
 const SWP_NOOWNERZORDER: u32 = 0x200;
 const WS_POPUP: u32 = 0x80000000;
 const WS_CHILD: u32 = 0x40000000;
@@ -265,8 +281,95 @@ const DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2: isize = -4;
 const ABM_GETSTATE: u32 = 4;
 const ABS_AUTOHIDE: isize = 1;
 
+#[derive(Clone, Copy)]
+struct OverlayDrag {
+    cursor_offset_x: i32,
+    started: bool,
+}
+
+thread_local! {
+    static OVERLAY_DRAG: Cell<Option<OverlayDrag>> = const { Cell::new(None) };
+    static OVERLAY_DRAG_ENABLED: Cell<bool> = const { Cell::new(false) };
+}
+
 fn wide(value: &str) -> Vec<u16> {
     value.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+fn measure_overlay_text_width(hwnd: isize, text: &[u16]) -> Option<i32> {
+    let hdc = unsafe { GetDC(hwnd) };
+    if hdc == 0 {
+        log_last_win32_error("GetDC");
+        return None;
+    }
+
+    let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96);
+    let font_height = -((12.0 * (dpi as f64 / 96.0)).round() as i32);
+    let font_name = wide("Segoe UI");
+    let font = unsafe {
+        CreateFontW(
+            font_height,
+            0,
+            0,
+            0,
+            400,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            4,
+            0,
+            font_name.as_ptr(),
+        )
+    };
+    if font == 0 {
+        log_last_win32_error("CreateFontW");
+        unsafe { ReleaseDC(hwnd, hdc) };
+        return None;
+    }
+
+    let old_font = unsafe { SelectObject(hdc, font) };
+    if old_font == 0 || old_font == -1 {
+        log_last_win32_error("SelectObject");
+        unsafe {
+            DeleteObject(font);
+            ReleaseDC(hwnd, hdc);
+        }
+        return None;
+    }
+
+    let mut max_width = 0;
+    let mut measured = true;
+    for line in text
+        .strip_suffix(&[0])
+        .unwrap_or(text)
+        .split(|unit| *unit == b'\n' as u16)
+    {
+        let mut size = WinSize {
+            width: 0,
+            height: 0,
+        };
+        if unsafe { GetTextExtentPoint32W(hdc, line.as_ptr(), line.len() as i32, &mut size) } == 0 {
+            log_last_win32_error("GetTextExtentPoint32W");
+            measured = false;
+            break;
+        }
+        max_width = max_width.max(size.width);
+    }
+
+    unsafe {
+        SelectObject(hdc, old_font);
+        DeleteObject(font);
+        ReleaseDC(hwnd, hdc);
+    }
+    if measured {
+        let padding = ((4.0 * (dpi as f64 / 96.0)).round() as i32).max(1);
+        Some(max_width + padding * 2)
+    } else {
+        None
+    }
 }
 
 pub fn calculate_overlay_rect(geometry: &TaskbarGeometry, size: Size) -> Rect {
@@ -280,6 +383,31 @@ pub fn calculate_overlay_rect(geometry: &TaskbarGeometry, size: Size) -> Rect {
     let gap = ((NOTIFICATION_AREA_GAP as f64 * scale).round() as i32).max(1);
     let right = (geometry.notification_area.left - gap).min(geometry.taskbar.right);
     let left = (right - width).max(geometry.taskbar.left);
+    let top =
+        geometry.taskbar.top + ((geometry.taskbar.bottom - geometry.taskbar.top - height) / 2);
+
+    Rect {
+        left,
+        top,
+        right: left + width,
+        bottom: top + height,
+    }
+}
+
+pub fn calculate_manual_overlay_rect(
+    geometry: &TaskbarGeometry,
+    size: Size,
+    horizontal_offset: i32,
+) -> Rect {
+    let scale = geometry.dpi as f64 / 96.0;
+    let width = ((size.width as f64 * scale).round() as i32)
+        .max(1)
+        .min(geometry.taskbar.right - geometry.taskbar.left);
+    let height = ((size.height as f64 * scale).round() as i32)
+        .max(1)
+        .min(geometry.taskbar.bottom - geometry.taskbar.top);
+    let left = geometry.taskbar.left
+        + horizontal_offset.clamp(0, geometry.taskbar.right - geometry.taskbar.left - width);
     let top =
         geometry.taskbar.top + ((geometry.taskbar.bottom - geometry.taskbar.top - height) / 2);
 
@@ -340,6 +468,38 @@ unsafe extern "system" fn overlay_wnd_proc(
     lparam: isize,
 ) -> isize {
     match message {
+        WM_LBUTTONDOWN => {
+            if OVERLAY_DRAG_ENABLED.with(Cell::get) {
+                begin_overlay_drag(hwnd);
+                0
+            } else {
+                unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+            }
+        }
+        WM_MOUSEMOVE => {
+            if OVERLAY_DRAG.with(|drag| drag.get().is_some()) {
+                move_overlay_during_drag(hwnd);
+                0
+            } else {
+                unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+            }
+        }
+        WM_LBUTTONUP => {
+            if OVERLAY_DRAG.with(|drag| drag.get().is_some()) {
+                end_overlay_drag(hwnd);
+                0
+            } else {
+                unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+            }
+        }
+        WM_CAPTURECHANGED => {
+            if OVERLAY_DRAG.with(|drag| drag.get().is_some()) {
+                end_overlay_drag(hwnd);
+                0
+            } else {
+                unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+            }
+        }
         WM_RBUTTONUP => {
             if unsafe { PostMessageW(hwnd, WM_OVERLAY_CONTEXT_MENU, 0, 0) } == 0 {
                 let error = std::io::Error::last_os_error();
@@ -355,6 +515,136 @@ unsafe extern "system" fn overlay_wnd_proc(
             0
         }
         _ => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
+    }
+}
+
+fn begin_overlay_drag(hwnd: isize) {
+    let mut cursor = WinPoint { x: 0, y: 0 };
+    let mut rect = WinRect {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    if unsafe { GetCursorPos(&mut cursor) } == 0 {
+        log_last_win32_error("GetCursorPos");
+        return;
+    }
+    if unsafe { GetWindowRect(hwnd, &mut rect) } == 0 {
+        log_last_win32_error("GetWindowRect");
+        return;
+    }
+    unsafe { SetCapture(hwnd) };
+    if unsafe { GetCapture() } != hwnd {
+        log_last_win32_error("SetCapture");
+        return;
+    }
+    OVERLAY_DRAG.with(|drag| {
+        drag.set(Some(OverlayDrag {
+            cursor_offset_x: cursor.x - rect.left,
+            started: false,
+        }));
+    });
+}
+
+fn move_overlay_during_drag(hwnd: isize) {
+    OVERLAY_DRAG.with(|drag| {
+        let Some(mut state) = drag.get() else {
+            return;
+        };
+        if move_overlay_window(hwnd, state) {
+            let message = if state.started {
+                WM_OVERLAY_DRAG_MOVED
+            } else {
+                state.started = true;
+                WM_OVERLAY_DRAG_STARTED
+            };
+            drag.set(Some(state));
+            post_overlay_message(hwnd, message);
+        }
+    });
+}
+
+fn move_overlay_window(hwnd: isize, drag: OverlayDrag) -> bool {
+    let mut cursor = WinPoint { x: 0, y: 0 };
+    if unsafe { GetCursorPos(&mut cursor) } == 0 {
+        log_last_win32_error("GetCursorPos");
+        return false;
+    }
+
+    let taskbar_name = wide("Shell_TrayWnd");
+    let taskbar_hwnd = unsafe { FindWindowW(taskbar_name.as_ptr(), std::ptr::null()) };
+    if taskbar_hwnd == 0 {
+        log_last_win32_error("FindWindowW");
+        return false;
+    }
+    let mut taskbar_rect = WinRect {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
+    let mut overlay_rect = taskbar_rect;
+    if unsafe { GetWindowRect(taskbar_hwnd, &mut taskbar_rect) } == 0 {
+        log_last_win32_error("GetWindowRect");
+        return false;
+    }
+    if unsafe { GetWindowRect(hwnd, &mut overlay_rect) } == 0 {
+        log_last_win32_error("GetWindowRect");
+        return false;
+    }
+
+    let width = overlay_rect.right - overlay_rect.left;
+    let height = overlay_rect.bottom - overlay_rect.top;
+    let left = (cursor.x - drag.cursor_offset_x).clamp(
+        taskbar_rect.left,
+        (taskbar_rect.right - width).max(taskbar_rect.left),
+    );
+    let top = overlay_rect.top;
+    if left == overlay_rect.left && top == overlay_rect.top {
+        return false;
+    }
+
+    let mut position = WinPoint { x: left, y: top };
+    let parent = unsafe { GetParent(hwnd) };
+    if parent != 0 && unsafe { ScreenToClient(parent, &mut position) } == 0 {
+        log_last_win32_error("ScreenToClient");
+        return false;
+    }
+    if unsafe {
+        SetWindowPos(
+            hwnd,
+            0,
+            position.x,
+            position.y,
+            width,
+            height,
+            SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER,
+        )
+    } == 0
+    {
+        log_last_win32_error("SetWindowPos");
+        return false;
+    }
+    true
+}
+
+fn end_overlay_drag(hwnd: isize) {
+    let drag = OVERLAY_DRAG.with(|state| state.replace(None));
+    if drag.is_none() {
+        return;
+    }
+    if unsafe { ReleaseCapture() } == 0 {
+        log_last_win32_error("ReleaseCapture");
+    }
+    if drag.is_some_and(|state| state.started) {
+        post_overlay_message(hwnd, WM_OVERLAY_POSITION_CHANGED);
+    }
+}
+
+fn post_overlay_message(hwnd: isize, message: u32) {
+    if unsafe { PostMessageW(hwnd, message, 0, 0) } == 0 {
+        log_last_win32_error("PostMessageW");
     }
 }
 
@@ -458,16 +748,23 @@ fn paint_overlay(hwnd: isize) {
         );
         let old_font = SelectObject(memory_dc, font);
         let line_height = height / 2;
+        let manual_position = OVERLAY_DRAG_ENABLED.with(Cell::get);
+        let text_padding = if manual_position {
+            ((4.0 * (GetDpiForWindow(hwnd) as f64 / 96.0)).round() as i32).max(1)
+        } else {
+            0
+        };
+        let text_alignment = if manual_position { DT_LEFT } else { DT_RIGHT };
         let mut download_rect = WinRect {
-            left: 0,
+            left: text_padding,
             top: 0,
-            right: width,
+            right: width - text_padding,
             bottom: line_height,
         };
         let mut upload_rect = WinRect {
-            left: 0,
+            left: text_padding,
             top: line_height,
-            right: width,
+            right: width - text_padding,
             bottom: height,
         };
         if let Some(download) = lines.next() {
@@ -477,7 +774,7 @@ fn paint_overlay(hwnd: isize) {
                 download_text.as_ptr(),
                 download_text.len() as i32 - 1,
                 &mut download_rect,
-                DT_SINGLELINE | DT_VCENTER | DT_RIGHT,
+                DT_SINGLELINE | DT_VCENTER | text_alignment,
             );
         }
         if let Some(upload) = lines.next() {
@@ -487,7 +784,7 @@ fn paint_overlay(hwnd: isize) {
                 upload_text.as_ptr(),
                 upload_text.len() as i32 - 1,
                 &mut upload_rect,
-                DT_SINGLELINE | DT_VCENTER | DT_RIGHT,
+                DT_SINGLELINE | DT_VCENTER | text_alignment,
             );
         }
         SelectObject(memory_dc, old_font);
@@ -636,11 +933,14 @@ pub struct OverlayWindow {
     taskbar_hwnd: isize,
     taskbar_child: bool,
     window_title: Option<Vec<u16>>,
+    manual_position: Option<i32>,
+    manual_width: i32,
 }
 
 impl OverlayWindow {
-    pub fn create() -> Result<Self, TaskbarError> {
+    pub fn create(manual_position: Option<i32>) -> Result<Self, TaskbarError> {
         unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+        OVERLAY_DRAG_ENABLED.with(|enabled| enabled.set(manual_position.is_some()));
         let taskbar_hwnd = find_taskbar_hwnd()?;
         let (hwnd, taskbar_child) = create_overlay_window(taskbar_hwnd)?;
         let mut window = Self {
@@ -648,6 +948,8 @@ impl OverlayWindow {
             taskbar_hwnd,
             taskbar_child,
             window_title: None,
+            manual_position,
+            manual_width: overlay_size(96).width,
         };
         window.sync_taskbar()?;
         Ok(window)
@@ -670,9 +972,14 @@ impl OverlayWindow {
 
         unsafe {
             SetWindowTextW(self.hwnd, title.as_ptr());
-            InvalidateRect(self.hwnd, std::ptr::null(), 1);
         }
         self.window_title = Some(title);
+        if self.manual_position.is_some() {
+            if let Some(title) = self.window_title.clone() {
+                self.update_manual_width(&title);
+            }
+        }
+        unsafe { InvalidateRect(self.hwnd, std::ptr::null(), 1) };
     }
 
     pub fn show_context_menu(
@@ -688,8 +995,99 @@ impl OverlayWindow {
             current,
             current_poll_interval_ms,
             current_interface,
+            self.manual_position.is_some(),
             interfaces,
         )
+    }
+
+    pub fn set_manual_position_from_window(&mut self) -> Result<i32, TaskbarError> {
+        let mode_changed = self.manual_position.is_none();
+        let mut taskbar_rect = WinRect {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        };
+        let mut overlay_rect = taskbar_rect;
+        if unsafe { GetWindowRect(self.taskbar_hwnd, &mut taskbar_rect) } == 0 {
+            return Err(TaskbarError::WindowsApi {
+                function: "GetWindowRect",
+                code: std::io::Error::last_os_error().raw_os_error().unwrap_or(0) as u32,
+            });
+        }
+        if unsafe { GetWindowRect(self.hwnd, &mut overlay_rect) } == 0 {
+            return Err(TaskbarError::WindowsApi {
+                function: "GetWindowRect",
+                code: std::io::Error::last_os_error().raw_os_error().unwrap_or(0) as u32,
+            });
+        }
+        let position = (overlay_rect.left - taskbar_rect.left).max(0);
+        self.manual_position = Some(position);
+        OVERLAY_DRAG_ENABLED.with(|enabled| enabled.set(true));
+        if mode_changed {
+            if let Some(title) = self.window_title.clone() {
+                self.update_manual_width(&title);
+            }
+            unsafe { InvalidateRect(self.hwnd, std::ptr::null(), 1) };
+        }
+        Ok(position)
+    }
+
+    fn update_manual_width(&mut self, title: &[u16]) {
+        let Some(width) = measure_overlay_text_width(self.hwnd, title) else {
+            return;
+        };
+        let mut taskbar_rect = WinRect {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        };
+        let mut overlay_rect = taskbar_rect;
+        if unsafe { GetWindowRect(self.taskbar_hwnd, &mut taskbar_rect) } == 0 {
+            log_last_win32_error("GetWindowRect");
+            return;
+        }
+        if unsafe { GetWindowRect(self.hwnd, &mut overlay_rect) } == 0 {
+            log_last_win32_error("GetWindowRect");
+            return;
+        }
+
+        self.manual_width = width
+            .min(taskbar_rect.right - taskbar_rect.left)
+            .min((taskbar_rect.right - overlay_rect.left).max(1))
+            .max(1);
+        if overlay_rect.right - overlay_rect.left == self.manual_width {
+            return;
+        }
+        let mut position = WinPoint {
+            x: overlay_rect.left,
+            y: overlay_rect.top,
+        };
+        if self.taskbar_child && unsafe { ScreenToClient(self.taskbar_hwnd, &mut position) } == 0 {
+            log_last_win32_error("ScreenToClient");
+            return;
+        }
+        if unsafe {
+            SetWindowPos(
+                self.hwnd,
+                0,
+                position.x,
+                position.y,
+                self.manual_width,
+                overlay_rect.bottom - overlay_rect.top,
+                SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER,
+            )
+        } == 0
+        {
+            log_last_win32_error("SetWindowPos");
+        }
+    }
+
+    pub fn use_automatic_position(&mut self) {
+        self.manual_position = None;
+        OVERLAY_DRAG_ENABLED.with(|enabled| enabled.set(false));
+        unsafe { InvalidateRect(self.hwnd, std::ptr::null(), 1) };
     }
 
     pub fn sync_taskbar(&mut self) -> Result<(), TaskbarError> {
@@ -786,7 +1184,14 @@ impl OverlayWindow {
             },
             dpi,
         };
-        let overlay = calculate_overlay_rect(&geometry, overlay_size(dpi));
+        let mut size = overlay_size(dpi);
+        if self.manual_position.is_some() {
+            size.width = self.manual_width;
+        }
+        let overlay = self.manual_position.map_or_else(
+            || calculate_overlay_rect(&geometry, size),
+            |position| calculate_manual_overlay_rect(&geometry, size, position),
+        );
 
         let insert_after = if self.taskbar_child {
             HWND_TOP
@@ -850,7 +1255,10 @@ impl OverlayWindow {
                 );
             }
 
-            if should_show && let Some(title) = self.window_title.as_ref() {
+            if should_show && let Some(title) = self.window_title.clone() {
+                if self.manual_position.is_some() {
+                    self.update_manual_width(&title);
+                }
                 unsafe {
                     SetWindowTextW(self.hwnd, title.as_ptr());
                     InvalidateRect(self.hwnd, std::ptr::null(), 1);

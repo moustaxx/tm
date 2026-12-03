@@ -10,6 +10,7 @@ use windows::core::{Error, PCWSTR, w};
 
 const MENU_COMMAND_FIRST: u32 = 1000;
 const MENU_COMMAND_EXIT: u32 = MENU_COMMAND_FIRST + 7;
+const MENU_COMMAND_AUTOMATIC_POSITION: u32 = MENU_COMMAND_FIRST + 8;
 const POLL_INTERVAL_COMMAND_FIRST: u32 = 1100;
 const INTERFACE_COMMAND_FIRST: u32 = 1200;
 const UNITS: [SpeedUnit; 7] = [
@@ -39,6 +40,7 @@ struct MenuOptions<'a> {
     current: SpeedUnit,
     current_poll_interval_ms: u64,
     current_interface: Option<u32>,
+    manual_overlay_position: bool,
     interfaces: &'a [NetworkInterface],
 }
 
@@ -47,6 +49,7 @@ pub enum MenuAction {
     SelectSpeedUnit(SpeedUnit),
     SelectPollInterval(u64),
     SelectInterface(Option<u32>),
+    ToggleAutomaticPosition,
     Exit,
 }
 
@@ -56,6 +59,7 @@ pub fn show_context_menu(
     current: SpeedUnit,
     current_poll_interval_ms: u64,
     current_interface: Option<u32>,
+    manual_overlay_position: bool,
     interfaces: &[NetworkInterface],
 ) -> Option<MenuAction> {
     let menu = match unsafe { CreatePopupMenu() } {
@@ -122,6 +126,7 @@ pub fn show_context_menu(
             current,
             current_poll_interval_ms,
             current_interface,
+            manual_overlay_position,
             interfaces,
         },
     );
@@ -257,6 +262,18 @@ fn build_and_track_menu(
         AppendMenuW(menus.menu, MF_SEPARATOR, 0, w!(""))?;
         AppendMenuW(
             menus.menu,
+            MF_STRING
+                | if options.manual_overlay_position {
+                    MENU_ITEM_FLAGS(0)
+                } else {
+                    MF_CHECKED
+                },
+            MENU_COMMAND_AUTOMATIC_POSITION as usize,
+            w!("Automatic overlay position"),
+        )?;
+        AppendMenuW(menus.menu, MF_SEPARATOR, 0, w!(""))?;
+        AppendMenuW(
+            menus.menu,
             MF_STRING,
             MENU_COMMAND_EXIT as usize,
             w!("Exit"),
@@ -308,6 +325,8 @@ fn track_menu_with_owner<T>(
 fn menu_action_from_command(id: u32, interfaces: &[NetworkInterface]) -> Option<MenuAction> {
     if id == MENU_COMMAND_EXIT {
         Some(MenuAction::Exit)
+    } else if id == MENU_COMMAND_AUTOMATIC_POSITION {
+        Some(MenuAction::ToggleAutomaticPosition)
     } else if let Some(index) = id
         .checked_sub(POLL_INTERVAL_COMMAND_FIRST)
         .and_then(|index| POLL_INTERVALS.get(index as usize).copied())

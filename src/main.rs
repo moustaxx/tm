@@ -7,10 +7,13 @@ use tm::{
     display::{SpeedUnit, format_rate_with_unit},
     network::calculate_rate,
     settings::{
-        load_network_interface, load_poll_interval_ms, load_speed_unit, save_network_interface,
-        save_poll_interval_ms, save_speed_unit,
+        load_network_interface, load_overlay_position, load_poll_interval_ms, load_speed_unit,
+        save_network_interface, save_overlay_position, save_poll_interval_ms, save_speed_unit,
     },
-    taskbar::{OverlayWindow, WM_OVERLAY_CONTEXT_MENU, taskbar_sync_interval_ms},
+    taskbar::{
+        OverlayWindow, WM_OVERLAY_CONTEXT_MENU, WM_OVERLAY_DRAG_MOVED, WM_OVERLAY_DRAG_STARTED,
+        WM_OVERLAY_POSITION_CHANGED, taskbar_sync_interval_ms,
+    },
     windows_network::{list_network_interfaces, read_network_counters},
 };
 
@@ -78,7 +81,14 @@ fn main() {
             None
         }
     };
-    let mut overlay = match OverlayWindow::create() {
+    let mut manual_position = match load_overlay_position() {
+        Ok(position) => position,
+        Err(error) => {
+            debug(&format!("tm: overlay position load failed: {error:?}"));
+            None
+        }
+    };
+    let mut overlay = match OverlayWindow::create(manual_position) {
         Ok(window) => Some(window),
         Err(error) => {
             debug(&format!("tm: taskbar lookup failed: {error:?}"));
@@ -146,7 +156,53 @@ fn main() {
                                 window.set_rates("--", "--");
                             }
                         }
+                        Some(MenuAction::ToggleAutomaticPosition) => {
+                            if manual_position.is_some() {
+                                manual_position = None;
+                                window.use_automatic_position();
+                                if let Err(error) = save_overlay_position(None) {
+                                    debug(&format!("tm: overlay position save failed: {error:?}"));
+                                }
+                            } else {
+                                match window.set_manual_position_from_window() {
+                                    Ok(position) => {
+                                        manual_position = Some(position);
+                                        if let Err(error) = save_overlay_position(Some(position)) {
+                                            debug(&format!(
+                                                "tm: overlay position save failed: {error:?}"
+                                            ));
+                                        }
+                                    }
+                                    Err(error) => {
+                                        debug(&format!(
+                                            "tm: overlay position update failed: {error:?}"
+                                        ));
+                                    }
+                                }
+                            }
+                        }
                         None => {}
+                    }
+                }
+                continue;
+            }
+            if matches!(
+                message.message,
+                WM_OVERLAY_DRAG_STARTED | WM_OVERLAY_DRAG_MOVED | WM_OVERLAY_POSITION_CHANGED
+            ) {
+                if let Some(window) = overlay.as_mut() {
+                    match window.set_manual_position_from_window() {
+                        Ok(position) => {
+                            manual_position = Some(position);
+                            if message.message == WM_OVERLAY_POSITION_CHANGED
+                                && let Err(error) = save_overlay_position(Some(position))
+                            {
+                                debug(&format!("tm: overlay position save failed: {error:?}"));
+                            }
+                        }
+                        Err(error) => {
+                            debug(&format!("tm: overlay position update failed: {error:?}"));
+                        }
                     }
                 }
                 continue;
@@ -210,7 +266,7 @@ fn main() {
                     debug(&format!("tm: taskbar sync failed: {error:?}"));
                 }
             } else {
-                match OverlayWindow::create() {
+                match OverlayWindow::create(manual_position) {
                     Ok(window) => overlay = Some(window),
                     Err(error) => {
                         debug(&format!("tm: taskbar discovery failed: {error:?}"));

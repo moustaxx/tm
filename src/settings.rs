@@ -38,6 +38,26 @@ pub fn save_network_interface(interface_index: Option<u32>) -> io::Result<()> {
     save_network_interface_to(&path, interface_index)
 }
 
+pub fn load_overlay_position() -> io::Result<Option<i32>> {
+    load_overlay_position_from(&overlay_position_setting_path()?)
+}
+
+pub fn save_overlay_position(position: Option<i32>) -> io::Result<()> {
+    let path = overlay_position_setting_path()?;
+    if let Some(position) = position {
+        if let Some(directory) = path.parent() {
+            std::fs::create_dir_all(directory)?;
+        }
+        save_overlay_position_to(&path, Some(position))
+    } else {
+        match std::fs::remove_file(path) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error),
+        }
+    }
+}
+
 fn setting_path() -> io::Result<PathBuf> {
     let local_app_data = std::env::var_os("LOCALAPPDATA").ok_or_else(|| {
         io::Error::new(
@@ -70,6 +90,18 @@ fn network_interface_setting_path() -> io::Result<PathBuf> {
     Ok(PathBuf::from(local_app_data)
         .join("tm")
         .join("network-interface"))
+}
+
+fn overlay_position_setting_path() -> io::Result<PathBuf> {
+    let local_app_data = std::env::var_os("LOCALAPPDATA").ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::NotFound,
+            "LOCALAPPDATA environment variable is not set",
+        )
+    })?;
+    Ok(PathBuf::from(local_app_data)
+        .join("tm")
+        .join("overlay-position"))
 }
 
 fn load_speed_unit_from(path: &Path) -> io::Result<SpeedUnit> {
@@ -122,6 +154,39 @@ fn load_network_interface_from(path: &Path) -> io::Result<Option<u32>> {
 fn save_network_interface_to(path: &Path, interface_index: Option<u32>) -> io::Result<()> {
     let value = interface_index.map_or_else(|| "auto".to_owned(), |index| index.to_string());
     std::fs::write(path, value)
+}
+
+fn load_overlay_position_from(path: &Path) -> io::Result<Option<i32>> {
+    let value = match std::fs::read_to_string(path) {
+        Ok(value) => value,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let value = value.trim();
+    let horizontal_offset = match value.split_once(',') {
+        Some((x, y)) if y.parse::<i32>().is_ok() => x.parse::<i32>(),
+        Some(_) => return Ok(None),
+        None => value.parse::<i32>(),
+    };
+    match horizontal_offset {
+        Ok(x) if x >= 0 => Ok(Some(x)),
+        _ => Ok(None),
+    }
+}
+
+fn save_overlay_position_to(path: &Path, position: Option<i32>) -> io::Result<()> {
+    match position {
+        Some(x) if x >= 0 => std::fs::write(path, x.to_string()),
+        Some(_) => Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "overlay position must be non-negative",
+        )),
+        None => match std::fs::remove_file(path) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error),
+        },
+    }
 }
 
 #[cfg(test)]
