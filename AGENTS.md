@@ -25,6 +25,7 @@ new or changed behavior in the relevant module.
 
 - Run `cargo fmt` after Rust code changes.
 - Run `cargo test` for code changes.
+- Run `cargo clippy --all-targets -- -D warnings` for Rust code changes.
 - Run `cargo build --release` when verifying a production build. Use a Visual
   Studio developer environment with the MSVC toolchain.
 - Documentation-only changes do not require a build or test run.

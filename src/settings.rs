@@ -1,4 +1,5 @@
 use crate::display::SpeedUnit;
+use serde_json::{Value, json};
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -21,325 +22,225 @@ impl Default for OverlayFont {
     }
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct AppSettings {
+    speed_unit: SpeedUnit,
+    overlay_font: OverlayFont,
+    poll_interval_ms: u64,
+    network_interface: Option<u32>,
+    overlay_position: Option<i32>,
+    hide_when_idle: bool,
+    overlay_movement_locked: bool,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            speed_unit: SpeedUnit::Auto,
+            overlay_font: OverlayFont::default(),
+            poll_interval_ms: 1000,
+            network_interface: None,
+            overlay_position: None,
+            hide_when_idle: false,
+            overlay_movement_locked: false,
+        }
+    }
+}
+
 pub fn load_speed_unit() -> io::Result<SpeedUnit> {
-    load_speed_unit_from(&setting_path()?)
+    Ok(load_settings(&config_path()?)?.speed_unit)
 }
 
 pub fn save_speed_unit(unit: SpeedUnit) -> io::Result<()> {
-    let path = setting_path()?;
-    if let Some(directory) = path.parent() {
-        std::fs::create_dir_all(directory)?;
-    }
-    save_speed_unit_to(&path, unit)
+    update_settings(|settings| settings.speed_unit = unit)
 }
 
 pub fn load_overlay_font() -> io::Result<OverlayFont> {
-    load_overlay_font_from(&overlay_font_setting_path()?)
+    Ok(load_settings(&config_path()?)?.overlay_font)
 }
 
 pub fn save_overlay_font(font: &OverlayFont) -> io::Result<()> {
-    let path = overlay_font_setting_path()?;
-    if let Some(directory) = path.parent() {
-        std::fs::create_dir_all(directory)?;
-    }
-    save_overlay_font_to(&path, font)
+    update_settings(|settings| settings.overlay_font = font.clone())
 }
 
 pub fn load_poll_interval_ms() -> io::Result<u64> {
-    load_poll_interval_ms_from(&poll_interval_setting_path()?)
+    Ok(load_settings(&config_path()?)?.poll_interval_ms)
 }
 
 pub fn save_poll_interval_ms(interval_ms: u64) -> io::Result<()> {
-    let path = poll_interval_setting_path()?;
-    if let Some(directory) = path.parent() {
-        std::fs::create_dir_all(directory)?;
+    if !matches!(interval_ms, 500 | 1000 | 2000 | 5000) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "unsupported polling interval",
+        ));
     }
-    save_poll_interval_ms_to(&path, interval_ms)
+    update_settings(|settings| settings.poll_interval_ms = interval_ms)
 }
 
 pub fn load_network_interface() -> io::Result<Option<u32>> {
-    load_network_interface_from(&network_interface_setting_path()?)
+    Ok(load_settings(&config_path()?)?.network_interface)
 }
 
 pub fn save_network_interface(interface_index: Option<u32>) -> io::Result<()> {
-    let path = network_interface_setting_path()?;
-    if let Some(directory) = path.parent() {
-        std::fs::create_dir_all(directory)?;
-    }
-    save_network_interface_to(&path, interface_index)
+    update_settings(|settings| settings.network_interface = interface_index)
 }
 
 pub fn load_overlay_position() -> io::Result<Option<i32>> {
-    load_overlay_position_from(&overlay_position_setting_path()?)
+    Ok(load_settings(&config_path()?)?.overlay_position)
 }
 
 pub fn save_overlay_position(position: Option<i32>) -> io::Result<()> {
-    let path = overlay_position_setting_path()?;
-    if let Some(position) = position {
-        if let Some(directory) = path.parent() {
-            std::fs::create_dir_all(directory)?;
-        }
-        save_overlay_position_to(&path, Some(position))
-    } else {
-        match std::fs::remove_file(path) {
-            Ok(()) => Ok(()),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-            Err(error) => Err(error),
-        }
+    if position.is_some_and(|position| position < 0) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "overlay position must be non-negative",
+        ));
     }
+    update_settings(|settings| settings.overlay_position = position)
 }
 
 pub fn load_hide_when_idle() -> io::Result<bool> {
-    load_hide_when_idle_from(&hide_when_idle_setting_path()?)
+    Ok(load_settings(&config_path()?)?.hide_when_idle)
 }
 
 pub fn save_hide_when_idle(hide_when_idle: bool) -> io::Result<()> {
-    let path = hide_when_idle_setting_path()?;
-    if let Some(directory) = path.parent() {
-        std::fs::create_dir_all(directory)?;
-    }
-    save_hide_when_idle_to(&path, hide_when_idle)
+    update_settings(|settings| settings.hide_when_idle = hide_when_idle)
 }
 
 pub fn load_overlay_movement_locked() -> io::Result<bool> {
-    load_overlay_movement_locked_from(&overlay_movement_locked_setting_path()?)
+    Ok(load_settings(&config_path()?)?.overlay_movement_locked)
 }
 
 pub fn save_overlay_movement_locked(locked: bool) -> io::Result<()> {
-    let path = overlay_movement_locked_setting_path()?;
-    if let Some(directory) = path.parent() {
-        std::fs::create_dir_all(directory)?;
+    update_settings(|settings| settings.overlay_movement_locked = locked)
+}
+
+fn update_settings(update: impl FnOnce(&mut AppSettings)) -> io::Result<()> {
+    let path = config_path()?;
+    let mut settings = load_settings(&path)?;
+    update(&mut settings);
+    write_settings(&path, &settings)
+}
+
+fn config_path() -> io::Result<PathBuf> {
+    let local_app_data = std::env::var_os("LOCALAPPDATA").ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::NotFound,
+            "LOCALAPPDATA environment variable is not set",
+        )
+    })?;
+    Ok(PathBuf::from(local_app_data).join("tm").join("config.json"))
+}
+
+fn load_settings(path: &Path) -> io::Result<AppSettings> {
+    match std::fs::read_to_string(path) {
+        Ok(contents) => {
+            let value: Value = serde_json::from_str(&contents)
+                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+            Ok(settings_from_json(&value))
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(AppSettings::default()),
+        Err(error) => Err(error),
     }
-    save_overlay_movement_locked_to(&path, locked)
 }
 
-fn setting_path() -> io::Result<PathBuf> {
-    let local_app_data = std::env::var_os("LOCALAPPDATA").ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::NotFound,
-            "LOCALAPPDATA environment variable is not set",
-        )
-    })?;
-    Ok(PathBuf::from(local_app_data).join("tm").join("speed-unit"))
-}
+fn settings_from_json(value: &Value) -> AppSettings {
+    let defaults = AppSettings::default();
+    let speed_unit = value
+        .get("speed_unit")
+        .and_then(Value::as_str)
+        .and_then(SpeedUnit::from_config_value)
+        .unwrap_or(defaults.speed_unit);
 
-fn poll_interval_setting_path() -> io::Result<PathBuf> {
-    let local_app_data = std::env::var_os("LOCALAPPDATA").ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::NotFound,
-            "LOCALAPPDATA environment variable is not set",
-        )
-    })?;
-    Ok(PathBuf::from(local_app_data)
-        .join("tm")
-        .join("poll-interval-ms"))
-}
+    let font = value.get("overlay_font").unwrap_or(&Value::Null);
+    let default_font = &defaults.overlay_font;
+    let family = font
+        .get("family")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|family| !family.is_empty())
+        .unwrap_or(&default_font.family)
+        .to_owned();
+    let point_size_tenths = font
+        .get("point_size_tenths")
+        .and_then(Value::as_i64)
+        .and_then(|value| i32::try_from(value).ok())
+        .filter(|value| (40..=720).contains(value))
+        .unwrap_or(default_font.point_size_tenths);
+    let weight = font
+        .get("weight")
+        .and_then(Value::as_i64)
+        .and_then(|value| i32::try_from(value).ok())
+        .filter(|value| (0..=1000).contains(value))
+        .unwrap_or(default_font.weight);
+    let italic = font
+        .get("italic")
+        .and_then(Value::as_bool)
+        .unwrap_or(default_font.italic);
 
-fn overlay_font_setting_path() -> io::Result<PathBuf> {
-    let local_app_data = std::env::var_os("LOCALAPPDATA").ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::NotFound,
-            "LOCALAPPDATA environment variable is not set",
-        )
-    })?;
-    Ok(PathBuf::from(local_app_data).join("tm").join("font-family"))
-}
+    let poll_interval_ms = value
+        .get("poll_interval_ms")
+        .and_then(Value::as_u64)
+        .filter(|value| matches!(value, 500 | 1000 | 2000 | 5000))
+        .unwrap_or(defaults.poll_interval_ms);
+    let network_interface = value
+        .get("network_interface")
+        .and_then(Value::as_u64)
+        .and_then(|value| u32::try_from(value).ok());
+    let overlay_position = value
+        .get("overlay_position")
+        .and_then(Value::as_i64)
+        .and_then(|value| i32::try_from(value).ok())
+        .filter(|value| *value >= 0);
+    let hide_when_idle = value
+        .get("hide_when_idle")
+        .and_then(Value::as_bool)
+        .unwrap_or(defaults.hide_when_idle);
+    let overlay_movement_locked = value
+        .get("overlay_movement_locked")
+        .and_then(Value::as_bool)
+        .unwrap_or(defaults.overlay_movement_locked);
 
-fn network_interface_setting_path() -> io::Result<PathBuf> {
-    let local_app_data = std::env::var_os("LOCALAPPDATA").ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::NotFound,
-            "LOCALAPPDATA environment variable is not set",
-        )
-    })?;
-    Ok(PathBuf::from(local_app_data)
-        .join("tm")
-        .join("network-interface"))
-}
-
-fn overlay_position_setting_path() -> io::Result<PathBuf> {
-    let local_app_data = std::env::var_os("LOCALAPPDATA").ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::NotFound,
-            "LOCALAPPDATA environment variable is not set",
-        )
-    })?;
-    Ok(PathBuf::from(local_app_data)
-        .join("tm")
-        .join("overlay-position"))
-}
-
-fn hide_when_idle_setting_path() -> io::Result<PathBuf> {
-    let local_app_data = std::env::var_os("LOCALAPPDATA").ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::NotFound,
-            "LOCALAPPDATA environment variable is not set",
-        )
-    })?;
-    Ok(PathBuf::from(local_app_data)
-        .join("tm")
-        .join("hide-when-idle"))
-}
-
-fn overlay_movement_locked_setting_path() -> io::Result<PathBuf> {
-    let local_app_data = std::env::var_os("LOCALAPPDATA").ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::NotFound,
-            "LOCALAPPDATA environment variable is not set",
-        )
-    })?;
-    Ok(PathBuf::from(local_app_data)
-        .join("tm")
-        .join("overlay-movement-locked"))
-}
-
-fn load_speed_unit_from(path: &Path) -> io::Result<SpeedUnit> {
-    let value = match std::fs::read_to_string(path) {
-        Ok(value) => value,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(SpeedUnit::Auto),
-        Err(error) => return Err(error),
-    };
-    Ok(SpeedUnit::from_config_value(value.trim()).unwrap_or(SpeedUnit::Auto))
-}
-
-fn save_speed_unit_to(path: &Path, unit: SpeedUnit) -> io::Result<()> {
-    std::fs::write(path, unit.config_value())
-}
-
-fn load_overlay_font_from(path: &Path) -> io::Result<OverlayFont> {
-    let value = match std::fs::read_to_string(path) {
-        Ok(value) => value,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(OverlayFont::default()),
-        Err(error) => return Err(error),
-    };
-    let mut lines = value.lines();
-    let family = lines.next().unwrap_or_default().trim();
-    let mut font = OverlayFont::default();
-    if !family.is_empty() {
-        font.family = family.to_owned();
+    AppSettings {
+        speed_unit,
+        overlay_font: OverlayFont {
+            family,
+            point_size_tenths,
+            weight,
+            italic,
+        },
+        poll_interval_ms,
+        network_interface,
+        overlay_position,
+        hide_when_idle,
+        overlay_movement_locked,
     }
-    if let Some(point_size_tenths) = lines.next().and_then(|value| value.parse::<i32>().ok())
-        && (40..=720).contains(&point_size_tenths)
-    {
-        font.point_size_tenths = point_size_tenths;
-    }
-    if let Some(weight) = lines.next().and_then(|value| value.parse::<i32>().ok())
-        && (0..=1000).contains(&weight)
-    {
-        font.weight = weight;
-    }
-    if let Some(italic) = lines.next() {
-        font.italic = italic.trim() == "true";
-    }
-    Ok(font)
 }
 
-fn save_overlay_font_to(path: &Path, font: &OverlayFont) -> io::Result<()> {
-    std::fs::write(
-        path,
-        format!(
-            "{}\n{}\n{}\n{}\n",
-            font.family, font.point_size_tenths, font.weight, font.italic
-        ),
-    )
-}
-
-fn load_poll_interval_ms_from(path: &Path) -> io::Result<u64> {
-    let value = match std::fs::read_to_string(path) {
-        Ok(value) => value,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(1000),
-        Err(error) => return Err(error),
-    };
-    let interval_ms = value.trim().parse::<u64>().unwrap_or(1000);
-    Ok(if matches!(interval_ms, 500 | 1000 | 2000 | 5000) {
-        interval_ms
-    } else {
-        1000
+fn settings_to_json(settings: &AppSettings) -> Value {
+    json!({
+        "speed_unit": settings.speed_unit.config_value(),
+        "overlay_font": {
+            "family": settings.overlay_font.family,
+            "point_size_tenths": settings.overlay_font.point_size_tenths,
+            "weight": settings.overlay_font.weight,
+            "italic": settings.overlay_font.italic,
+        },
+        "poll_interval_ms": settings.poll_interval_ms,
+        "network_interface": settings.network_interface,
+        "overlay_position": settings.overlay_position,
+        "hide_when_idle": settings.hide_when_idle,
+        "overlay_movement_locked": settings.overlay_movement_locked,
     })
 }
 
-fn save_poll_interval_ms_to(path: &Path, interval_ms: u64) -> io::Result<()> {
-    if matches!(interval_ms, 500 | 1000 | 2000 | 5000) {
-        std::fs::write(path, interval_ms.to_string())
-    } else {
-        Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "unsupported polling interval",
-        ))
+fn write_settings(path: &Path, settings: &AppSettings) -> io::Result<()> {
+    if let Some(directory) = path.parent() {
+        std::fs::create_dir_all(directory)?;
     }
-}
-
-fn load_network_interface_from(path: &Path) -> io::Result<Option<u32>> {
-    let value = match std::fs::read_to_string(path) {
-        Ok(value) => value,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error),
-    };
-    Ok(value.trim().parse::<u32>().ok())
-}
-
-fn save_network_interface_to(path: &Path, interface_index: Option<u32>) -> io::Result<()> {
-    let value = interface_index.map_or_else(|| "auto".to_owned(), |index| index.to_string());
-    std::fs::write(path, value)
-}
-
-fn load_overlay_position_from(path: &Path) -> io::Result<Option<i32>> {
-    let value = match std::fs::read_to_string(path) {
-        Ok(value) => value,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error),
-    };
-    let value = value.trim();
-    let horizontal_offset = match value.split_once(',') {
-        Some((x, y)) if y.parse::<i32>().is_ok() => x.parse::<i32>(),
-        Some(_) => return Ok(None),
-        None => value.parse::<i32>(),
-    };
-    match horizontal_offset {
-        Ok(x) if x >= 0 => Ok(Some(x)),
-        _ => Ok(None),
-    }
-}
-
-fn save_overlay_position_to(path: &Path, position: Option<i32>) -> io::Result<()> {
-    match position {
-        Some(x) if x >= 0 => std::fs::write(path, x.to_string()),
-        Some(_) => Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "overlay position must be non-negative",
-        )),
-        None => match std::fs::remove_file(path) {
-            Ok(()) => Ok(()),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-            Err(error) => Err(error),
-        },
-    }
-}
-
-fn load_hide_when_idle_from(path: &Path) -> io::Result<bool> {
-    let value = match std::fs::read_to_string(path) {
-        Ok(value) => value,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
-        Err(error) => return Err(error),
-    };
-    Ok(value.trim() == "true")
-}
-
-fn save_hide_when_idle_to(path: &Path, hide_when_idle: bool) -> io::Result<()> {
-    std::fs::write(path, hide_when_idle.to_string())
-}
-
-fn load_overlay_movement_locked_from(path: &Path) -> io::Result<bool> {
-    let value = match std::fs::read_to_string(path) {
-        Ok(value) => value,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
-        Err(error) => return Err(error),
-    };
-    Ok(value.trim() == "true")
-}
-
-fn save_overlay_movement_locked_to(path: &Path, locked: bool) -> io::Result<()> {
-    std::fs::write(path, locked.to_string())
+    let contents = serde_json::to_string_pretty(&settings_to_json(settings))
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+    std::fs::write(path, contents)
 }
 
 #[cfg(test)]

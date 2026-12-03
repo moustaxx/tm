@@ -23,13 +23,13 @@ Run `target\release\tm.exe`. It does not request administrator elevation.
   notification-area geometry.
 - Download and upload rates are shown on separate right-aligned lines with `↓` and `↑` arrows.
 - Choose a font family, size, and style with the native Windows font picker. The font size is
-  limited to what fits the taskbar. The selection is saved under `%LOCALAPPDATA%\tm\font-family`
-  and restored when the app starts.
+  limited to what fits the taskbar. The selection is saved in
+  `%LOCALAPPDATA%\tm\config.json` and restored when the app starts.
 - Right-click anywhere inside the overlay rectangle to open its menu. Choose a unit from the
-  `Units` submenu or `Exit` to close the program. The selected unit is saved under
-  `%LOCALAPPDATA%\tm\speed-unit` and restored when the app starts.
+  `Units` submenu or `Exit` to close the program. The selected unit is saved in
+  `%LOCALAPPDATA%\tm\config.json` and restored when the app starts.
 - Choose `Automatic` or a specific adapter from the `Network interface` submenu. The selection is
-  saved under `%LOCALAPPDATA%\tm\network-interface` and restored when the app starts.
+  saved in `%LOCALAPPDATA%\tm\config.json` and restored when the app starts.
 - It hides with the taskbar when auto-hide is enabled and retries taskbar discovery after
   Explorer restarts.
 
