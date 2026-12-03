@@ -388,6 +388,10 @@ fn overlay_size_for_font(point_size_tenths: i32) -> Size {
     size
 }
 
+fn centered_overlay_y(container_height: i32, overlay_height: i32) -> i32 {
+    (container_height - overlay_height) / 2
+}
+
 fn measure_overlay_text_width(hwnd: isize, text: &[u16]) -> Option<i32> {
     let hdc = unsafe { GetDC(hwnd) };
     if hdc == 0 {
@@ -1437,6 +1441,24 @@ impl OverlayWindow {
                     function: "ScreenToClient",
                     code: std::io::Error::last_os_error().raw_os_error().unwrap_or(0) as u32,
                 });
+            }
+            if self.taskbar_child && auto_hidden {
+                let mut client_rect = WinRect {
+                    left: 0,
+                    top: 0,
+                    right: 0,
+                    bottom: 0,
+                };
+                if unsafe { GetClientRect(self.taskbar_hwnd, &mut client_rect) } == 0 {
+                    return Err(TaskbarError::WindowsApi {
+                        function: "GetClientRect",
+                        code: std::io::Error::last_os_error().raw_os_error().unwrap_or(0) as u32,
+                    });
+                }
+                position.y = centered_overlay_y(
+                    client_rect.bottom - client_rect.top,
+                    overlay.bottom - overlay.top,
+                );
             }
             unsafe {
                 SetWindowPos(

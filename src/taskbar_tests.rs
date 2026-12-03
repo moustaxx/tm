@@ -87,6 +87,13 @@ fn places_overlay_on_bottom_taskbar_at_150_percent_dpi() {
 }
 
 #[test]
+fn centers_autohide_child_using_taskbar_client_coordinates() {
+    assert_eq!(centered_overlay_y(40, 32), 4);
+    assert_eq!(centered_overlay_y(32, 32), 0);
+    assert_eq!(centered_overlay_y(8, 32), -12);
+}
+
+#[test]
 fn manually_positions_overlay_horizontally_within_taskbar_bounds() {
     let geometry = TaskbarGeometry {
         taskbar: Rect {
