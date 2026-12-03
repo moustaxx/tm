@@ -240,6 +240,12 @@ fn formats_download_and_upload_on_separate_lines() {
 }
 
 #[test]
+fn overlay_text_style_depends_on_positioning_mode() {
+    assert_eq!(overlay_text_style(false, 96), (0, DT_RIGHT));
+    assert_eq!(overlay_text_style(true, 96), (4, DT_LEFT));
+}
+
+#[test]
 fn unavailable_overlay_rates_keep_direction_arrows() {
     assert_eq!(
         format_overlay_rates("--", "--"),

@@ -101,6 +101,18 @@ pub fn save_hide_when_idle(hide_when_idle: bool) -> io::Result<()> {
     save_hide_when_idle_to(&path, hide_when_idle)
 }
 
+pub fn load_overlay_movement_locked() -> io::Result<bool> {
+    load_overlay_movement_locked_from(&overlay_movement_locked_setting_path()?)
+}
+
+pub fn save_overlay_movement_locked(locked: bool) -> io::Result<()> {
+    let path = overlay_movement_locked_setting_path()?;
+    if let Some(directory) = path.parent() {
+        std::fs::create_dir_all(directory)?;
+    }
+    save_overlay_movement_locked_to(&path, locked)
+}
+
 fn setting_path() -> io::Result<PathBuf> {
     let local_app_data = std::env::var_os("LOCALAPPDATA").ok_or_else(|| {
         io::Error::new(
@@ -167,6 +179,18 @@ fn hide_when_idle_setting_path() -> io::Result<PathBuf> {
     Ok(PathBuf::from(local_app_data)
         .join("tm")
         .join("hide-when-idle"))
+}
+
+fn overlay_movement_locked_setting_path() -> io::Result<PathBuf> {
+    let local_app_data = std::env::var_os("LOCALAPPDATA").ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::NotFound,
+            "LOCALAPPDATA environment variable is not set",
+        )
+    })?;
+    Ok(PathBuf::from(local_app_data)
+        .join("tm")
+        .join("overlay-movement-locked"))
 }
 
 fn load_speed_unit_from(path: &Path) -> io::Result<SpeedUnit> {
@@ -303,6 +327,19 @@ fn load_hide_when_idle_from(path: &Path) -> io::Result<bool> {
 
 fn save_hide_when_idle_to(path: &Path, hide_when_idle: bool) -> io::Result<()> {
     std::fs::write(path, hide_when_idle.to_string())
+}
+
+fn load_overlay_movement_locked_from(path: &Path) -> io::Result<bool> {
+    let value = match std::fs::read_to_string(path) {
+        Ok(value) => value,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error),
+    };
+    Ok(value.trim() == "true")
+}
+
+fn save_overlay_movement_locked_to(path: &Path, locked: bool) -> io::Result<()> {
+    std::fs::write(path, locked.to_string())
 }
 
 #[cfg(test)]

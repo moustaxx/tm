@@ -13,6 +13,7 @@ const MENU_COMMAND_EXIT: u32 = MENU_COMMAND_FIRST + 7;
 const MENU_COMMAND_AUTOMATIC_POSITION: u32 = MENU_COMMAND_FIRST + 8;
 const MENU_COMMAND_HIDE_WHEN_IDLE: u32 = MENU_COMMAND_FIRST + 9;
 const MENU_COMMAND_CHOOSE_FONT: u32 = MENU_COMMAND_FIRST + 10;
+const MENU_COMMAND_LOCK_OVERLAY_MOVEMENT: u32 = MENU_COMMAND_FIRST + 11;
 const POLL_INTERVAL_COMMAND_FIRST: u32 = 1100;
 const INTERFACE_COMMAND_FIRST: u32 = 1200;
 const UNITS: [SpeedUnit; 7] = [
@@ -44,6 +45,7 @@ struct MenuOptions<'a> {
     current_interface: Option<u32>,
     manual_overlay_position: bool,
     hide_when_idle: bool,
+    overlay_movement_locked: bool,
     interfaces: &'a [NetworkInterface],
 }
 
@@ -55,6 +57,7 @@ pub enum MenuAction {
     SelectInterface(Option<u32>),
     ToggleAutomaticPosition,
     ToggleHideWhenIdle,
+    ToggleOverlayMovementLock,
     Exit,
 }
 
@@ -66,6 +69,7 @@ pub fn show_context_menu(
     current_interface: Option<u32>,
     manual_overlay_position: bool,
     hide_when_idle: bool,
+    overlay_movement_locked: bool,
     interfaces: &[NetworkInterface],
 ) -> Option<MenuAction> {
     let menu = match unsafe { CreatePopupMenu() } {
@@ -133,6 +137,7 @@ pub fn show_context_menu(
             current_interface,
             manual_overlay_position,
             hide_when_idle,
+            overlay_movement_locked,
             interfaces,
         },
     );
@@ -294,6 +299,17 @@ fn build_and_track_menu(
             MENU_COMMAND_HIDE_WHEN_IDLE as usize,
             w!("Hide overlay when idle"),
         )?;
+        AppendMenuW(
+            menus.menu,
+            MF_STRING
+                | if options.overlay_movement_locked {
+                    MF_CHECKED
+                } else {
+                    MENU_ITEM_FLAGS(0)
+                },
+            MENU_COMMAND_LOCK_OVERLAY_MOVEMENT as usize,
+            w!("Lock overlay movement"),
+        )?;
         AppendMenuW(menus.menu, MF_SEPARATOR, 0, w!(""))?;
         AppendMenuW(
             menus.menu,
@@ -354,6 +370,8 @@ fn menu_action_from_command(id: u32, interfaces: &[NetworkInterface]) -> Option<
         Some(MenuAction::ToggleAutomaticPosition)
     } else if id == MENU_COMMAND_HIDE_WHEN_IDLE {
         Some(MenuAction::ToggleHideWhenIdle)
+    } else if id == MENU_COMMAND_LOCK_OVERLAY_MOVEMENT {
+        Some(MenuAction::ToggleOverlayMovementLock)
     } else if let Some(index) = id
         .checked_sub(POLL_INTERVAL_COMMAND_FIRST)
         .and_then(|index| POLL_INTERVALS.get(index as usize).copied())

@@ -8,8 +8,9 @@ use tm::{
     network::calculate_rate,
     settings::{
         OverlayFont, load_hide_when_idle, load_network_interface, load_overlay_font,
-        load_overlay_position, load_poll_interval_ms, load_speed_unit, save_hide_when_idle,
-        save_network_interface, save_overlay_font, save_overlay_position, save_poll_interval_ms,
+        load_overlay_movement_locked, load_overlay_position, load_poll_interval_ms,
+        load_speed_unit, save_hide_when_idle, save_network_interface, save_overlay_font,
+        save_overlay_movement_locked, save_overlay_position, save_poll_interval_ms,
         save_speed_unit,
     },
     taskbar::{
@@ -106,13 +107,21 @@ fn main() {
             false
         }
     };
-    let mut overlay = match OverlayWindow::create(manual_position, &current_font) {
-        Ok(window) => Some(window),
+    let mut overlay_movement_locked = match load_overlay_movement_locked() {
+        Ok(locked) => locked,
         Err(error) => {
-            debug(&format!("tm: taskbar lookup failed: {error:?}"));
-            None
+            debug(&format!("tm: overlay movement lock load failed: {error:?}"));
+            false
         }
     };
+    let mut overlay =
+        match OverlayWindow::create(manual_position, overlay_movement_locked, &current_font) {
+            Ok(window) => Some(window),
+            Err(error) => {
+                debug(&format!("tm: taskbar lookup failed: {error:?}"));
+                None
+            }
+        };
     let mut previous = None;
     let mut latest_rates: Option<(f64, f64)> = None;
     let mut traffic_active = true;
@@ -231,6 +240,15 @@ fn main() {
                             }
                             window.set_hide_when_idle(hide_when_idle);
                         }
+                        Some(MenuAction::ToggleOverlayMovementLock) => {
+                            overlay_movement_locked = !overlay_movement_locked;
+                            if let Err(error) =
+                                save_overlay_movement_locked(overlay_movement_locked)
+                            {
+                                debug(&format!("tm: overlay movement lock save failed: {error:?}"));
+                            }
+                            window.set_overlay_movement_locked(overlay_movement_locked);
+                        }
                         None => {}
                     }
                 }
@@ -325,7 +343,8 @@ fn main() {
                     debug(&format!("tm: taskbar sync failed: {error:?}"));
                 }
             } else {
-                match OverlayWindow::create(manual_position, &current_font) {
+                match OverlayWindow::create(manual_position, overlay_movement_locked, &current_font)
+                {
                     Ok(mut window) => {
                         window.set_hide_when_idle(hide_when_idle);
                         window.set_traffic_active(traffic_active);

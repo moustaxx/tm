@@ -339,6 +339,7 @@ struct OverlayDrag {
 thread_local! {
     static OVERLAY_DRAG: Cell<Option<OverlayDrag>> = const { Cell::new(None) };
     static OVERLAY_DRAG_ENABLED: Cell<bool> = const { Cell::new(false) };
+    static OVERLAY_MANUAL_POSITION: Cell<bool> = const { Cell::new(false) };
     static OVERLAY_FONT: RefCell<OverlayFont> = RefCell::new(OverlayFont::default());
 }
 
@@ -532,6 +533,16 @@ pub fn taskbar_geometry_sync_needed(taskbar_should_show: bool, overlay_visible: 
 
 pub fn format_overlay_rates(download: &str, upload: &str) -> (String, String) {
     (format!("↓ {download}"), format!("↑ {upload}"))
+}
+
+fn overlay_text_style(manual_position: bool, dpi: u32) -> (i32, u32) {
+    let text_padding = if manual_position {
+        ((4.0 * (dpi as f64 / 96.0)).round() as i32).max(1)
+    } else {
+        0
+    };
+    let text_alignment = if manual_position { DT_LEFT } else { DT_RIGHT };
+    (text_padding, text_alignment)
 }
 
 pub fn overlay_size(_dpi: u32) -> Size {
@@ -811,13 +822,9 @@ fn paint_overlay(hwnd: isize) {
         let font = create_overlay_font(GetDpiForWindow(hwnd));
         let old_font = SelectObject(memory_dc, font);
         let line_height = height / 2;
-        let manual_position = OVERLAY_DRAG_ENABLED.with(Cell::get);
-        let text_padding = if manual_position {
-            ((4.0 * (GetDpiForWindow(hwnd) as f64 / 96.0)).round() as i32).max(1)
-        } else {
-            0
-        };
-        let text_alignment = if manual_position { DT_LEFT } else { DT_RIGHT };
+        let manual_position = OVERLAY_MANUAL_POSITION.with(Cell::get);
+        let (text_padding, text_alignment) =
+            overlay_text_style(manual_position, GetDpiForWindow(hwnd));
         let mut download_rect = WinRect {
             left: text_padding,
             top: 0,
@@ -999,13 +1006,20 @@ pub struct OverlayWindow {
     manual_position: Option<i32>,
     manual_width: i32,
     hide_when_idle: bool,
+    overlay_movement_locked: bool,
     traffic_active: bool,
 }
 
 impl OverlayWindow {
-    pub fn create(manual_position: Option<i32>, font: &OverlayFont) -> Result<Self, TaskbarError> {
+    pub fn create(
+        manual_position: Option<i32>,
+        overlay_movement_locked: bool,
+        font: &OverlayFont,
+    ) -> Result<Self, TaskbarError> {
         unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-        OVERLAY_DRAG_ENABLED.with(|enabled| enabled.set(manual_position.is_some()));
+        OVERLAY_MANUAL_POSITION.with(|manual| manual.set(manual_position.is_some()));
+        OVERLAY_DRAG_ENABLED
+            .with(|enabled| enabled.set(manual_position.is_some() && !overlay_movement_locked));
         OVERLAY_FONT.with(|current| *current.borrow_mut() = font.clone());
         let taskbar_hwnd = find_taskbar_hwnd()?;
         let (hwnd, taskbar_child) = create_overlay_window(taskbar_hwnd)?;
@@ -1017,6 +1031,7 @@ impl OverlayWindow {
             manual_position,
             manual_width: overlay_size(96).width,
             hide_when_idle: false,
+            overlay_movement_locked,
             traffic_active: false,
         };
         window.sync_taskbar()?;
@@ -1066,6 +1081,7 @@ impl OverlayWindow {
             current_interface,
             self.manual_position.is_some(),
             hide_when_idle,
+            self.overlay_movement_locked,
             interfaces,
         )
     }
@@ -1201,7 +1217,8 @@ impl OverlayWindow {
         }
         let position = (overlay_rect.left - taskbar_rect.left).max(0);
         self.manual_position = Some(position);
-        OVERLAY_DRAG_ENABLED.with(|enabled| enabled.set(true));
+        OVERLAY_MANUAL_POSITION.with(|manual| manual.set(true));
+        OVERLAY_DRAG_ENABLED.with(|enabled| enabled.set(!self.overlay_movement_locked));
         if mode_changed {
             if let Some(title) = self.window_title.clone() {
                 self.update_manual_width(&title);
@@ -1264,8 +1281,16 @@ impl OverlayWindow {
 
     pub fn use_automatic_position(&mut self) {
         self.manual_position = None;
+        OVERLAY_MANUAL_POSITION.with(|manual| manual.set(false));
         OVERLAY_DRAG_ENABLED.with(|enabled| enabled.set(false));
         unsafe { InvalidateRect(self.hwnd, std::ptr::null(), 1) };
+    }
+
+    pub fn set_overlay_movement_locked(&mut self, locked: bool) {
+        self.overlay_movement_locked = locked;
+        OVERLAY_DRAG_ENABLED.with(|enabled| {
+            enabled.set(self.manual_position.is_some() && !self.overlay_movement_locked)
+        });
     }
 
     pub fn sync_taskbar(&mut self) -> Result<(), TaskbarError> {
