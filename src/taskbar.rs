@@ -424,6 +424,14 @@ pub fn should_show_overlay(taskbar_visible: bool, taskbar_height: i32, auto_hidd
     taskbar_visible && taskbar_height > 2
 }
 
+pub fn should_show_overlay_for_traffic(
+    taskbar_should_show: bool,
+    hide_when_idle: bool,
+    traffic_active: bool,
+) -> bool {
+    taskbar_should_show && (!hide_when_idle || traffic_active)
+}
+
 pub fn overlay_window_flags() -> u32 {
     WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED
 }
@@ -935,6 +943,8 @@ pub struct OverlayWindow {
     window_title: Option<Vec<u16>>,
     manual_position: Option<i32>,
     manual_width: i32,
+    hide_when_idle: bool,
+    traffic_active: bool,
 }
 
 impl OverlayWindow {
@@ -950,6 +960,8 @@ impl OverlayWindow {
             window_title: None,
             manual_position,
             manual_width: overlay_size(96).width,
+            hide_when_idle: false,
+            traffic_active: false,
         };
         window.sync_taskbar()?;
         Ok(window)
@@ -987,6 +999,7 @@ impl OverlayWindow {
         current: SpeedUnit,
         current_poll_interval_ms: u64,
         current_interface: Option<u32>,
+        hide_when_idle: bool,
         interfaces: &[NetworkInterface],
     ) -> Option<MenuAction> {
         context_menu::show_context_menu(
@@ -996,8 +1009,17 @@ impl OverlayWindow {
             current_poll_interval_ms,
             current_interface,
             self.manual_position.is_some(),
+            hide_when_idle,
             interfaces,
         )
+    }
+
+    pub fn set_hide_when_idle(&mut self, hide_when_idle: bool) {
+        self.hide_when_idle = hide_when_idle;
+    }
+
+    pub fn set_traffic_active(&mut self, traffic_active: bool) {
+        self.traffic_active = traffic_active;
     }
 
     pub fn set_manual_position_from_window(&mut self) -> Result<i32, TaskbarError> {
@@ -1148,7 +1170,12 @@ impl OverlayWindow {
         let auto_hidden = (state & ABS_AUTOHIDE) != 0;
         let visible = unsafe { IsWindowVisible(self.taskbar_hwnd) } != 0;
         let taskbar_height = taskbar_rect.bottom - taskbar_rect.top;
-        let should_show = should_show_overlay(visible, taskbar_height, auto_hidden);
+        let taskbar_should_show = should_show_overlay(visible, taskbar_height, auto_hidden);
+        let should_show = should_show_overlay_for_traffic(
+            taskbar_should_show,
+            self.hide_when_idle,
+            self.traffic_active,
+        );
         let overlay_visible = unsafe { IsWindowVisible(self.hwnd) } != 0;
 
         if !taskbar_geometry_sync_needed(should_show, overlay_visible) {

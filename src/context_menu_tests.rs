@@ -25,7 +25,11 @@ fn maps_unit_submenu_and_exit_commands() {
         menu_action_from_command(1008, &[]),
         Some(MenuAction::ToggleAutomaticPosition)
     );
-    assert_eq!(menu_action_from_command(1009, &[]), None);
+    assert_eq!(
+        menu_action_from_command(1009, &[]),
+        Some(MenuAction::ToggleHideWhenIdle)
+    );
+    assert_eq!(menu_action_from_command(1010, &[]), None);
 }
 
 #[test]

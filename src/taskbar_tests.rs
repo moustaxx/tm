@@ -182,6 +182,14 @@ fn keeps_overlay_hidden_for_auto_hidden_taskbar_bounds() {
 }
 
 #[test]
+fn hides_overlay_only_when_idle_hiding_is_enabled_and_traffic_is_inactive() {
+    assert!(!should_show_overlay_for_traffic(true, true, false));
+    assert!(should_show_overlay_for_traffic(true, true, true));
+    assert!(should_show_overlay_for_traffic(true, false, false));
+    assert!(!should_show_overlay_for_traffic(false, false, true));
+}
+
+#[test]
 fn overlay_window_uses_nonactivating_child_window_flags() {
     let extended_style = overlay_window_flags();
     assert_ne!(extended_style & WS_EX_NOACTIVATE, 0);

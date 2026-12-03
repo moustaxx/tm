@@ -162,3 +162,24 @@ fn invalid_overlay_positions_default_to_automatic() {
 
     assert!(save_overlay_position_to(path.path(), Some(-1)).is_err());
 }
+
+#[test]
+fn hide_when_idle_defaults_to_false_and_round_trips() {
+    let path = TempPath::new();
+    assert!(!load_hide_when_idle_from(path.path()).unwrap());
+
+    save_hide_when_idle_to(path.path(), true).unwrap();
+    assert_eq!(fs::read_to_string(path.path()).unwrap(), "true");
+    assert!(load_hide_when_idle_from(path.path()).unwrap());
+
+    save_hide_when_idle_to(path.path(), false).unwrap();
+    assert_eq!(fs::read_to_string(path.path()).unwrap(), "false");
+    assert!(!load_hide_when_idle_from(path.path()).unwrap());
+}
+
+#[test]
+fn invalid_hide_when_idle_defaults_to_false() {
+    let path = TempPath::new();
+    fs::write(path.path(), "invalid").unwrap();
+    assert!(!load_hide_when_idle_from(path.path()).unwrap());
+}

@@ -7,8 +7,9 @@ use tm::{
     display::{SpeedUnit, format_rate_with_unit},
     network::calculate_rate,
     settings::{
-        load_network_interface, load_overlay_position, load_poll_interval_ms, load_speed_unit,
-        save_network_interface, save_overlay_position, save_poll_interval_ms, save_speed_unit,
+        load_hide_when_idle, load_network_interface, load_overlay_position, load_poll_interval_ms,
+        load_speed_unit, save_hide_when_idle, save_network_interface, save_overlay_position,
+        save_poll_interval_ms, save_speed_unit,
     },
     taskbar::{
         OverlayWindow, WM_OVERLAY_CONTEXT_MENU, WM_OVERLAY_DRAG_MOVED, WM_OVERLAY_DRAG_STARTED,
@@ -88,6 +89,15 @@ fn main() {
             None
         }
     };
+    let mut hide_when_idle = match load_hide_when_idle() {
+        Ok(hide_when_idle) => hide_when_idle,
+        Err(error) => {
+            debug(&format!(
+                "tm: idle visibility setting load failed: {error:?}"
+            ));
+            false
+        }
+    };
     let mut overlay = match OverlayWindow::create(manual_position) {
         Ok(window) => Some(window),
         Err(error) => {
@@ -97,6 +107,11 @@ fn main() {
     };
     let mut previous = None;
     let mut latest_rates: Option<(f64, f64)> = None;
+    let mut traffic_active = true;
+    if let Some(window) = overlay.as_mut() {
+        window.set_hide_when_idle(hide_when_idle);
+        window.set_traffic_active(traffic_active);
+    }
     let mut last_sample = Instant::now();
     let mut last_taskbar_sync = Instant::now();
 
@@ -120,6 +135,7 @@ fn main() {
                         current_unit,
                         poll_interval_ms,
                         current_interface,
+                        hide_when_idle,
                         &interfaces,
                     ) {
                         Some(MenuAction::Exit) => return,
@@ -148,12 +164,14 @@ fn main() {
                             current_interface = interface;
                             previous = None;
                             latest_rates = None;
+                            traffic_active = true;
                             last_sample = Instant::now();
                             if let Err(error) = save_network_interface(current_interface) {
                                 debug(&format!("tm: network interface save failed: {error:?}"));
                             }
                             if let Some(window) = overlay.as_mut() {
                                 window.set_rates("--", "--");
+                                window.set_traffic_active(traffic_active);
                             }
                         }
                         Some(MenuAction::ToggleAutomaticPosition) => {
@@ -180,6 +198,15 @@ fn main() {
                                     }
                                 }
                             }
+                        }
+                        Some(MenuAction::ToggleHideWhenIdle) => {
+                            hide_when_idle = !hide_when_idle;
+                            if let Err(error) = save_hide_when_idle(hide_when_idle) {
+                                debug(&format!(
+                                    "tm: idle visibility setting save failed: {error:?}"
+                                ));
+                            }
+                            window.set_hide_when_idle(hide_when_idle);
                         }
                         None => {}
                     }
@@ -219,13 +246,18 @@ fn main() {
 
             match read_network_counters(current_interface) {
                 Ok(current) => {
+                    let has_baseline = previous.is_some();
                     match calculate_rate(previous.as_ref(), &current, elapsed) {
                         Ok(rate) => {
+                            traffic_active = !has_baseline
+                                || rate.download_bytes_per_second > 0.0
+                                || rate.upload_bytes_per_second > 0.0;
                             latest_rates = Some((
                                 rate.download_bytes_per_second,
                                 rate.upload_bytes_per_second,
                             ));
                             if let Some(window) = overlay.as_mut() {
+                                window.set_traffic_active(traffic_active);
                                 window.set_rates(
                                     &format_rate_with_unit(
                                         rate.download_bytes_per_second,
@@ -241,7 +273,9 @@ fn main() {
                         Err(error) => {
                             debug(&format!("tm: network rate error: {error:?}"));
                             latest_rates = None;
+                            traffic_active = true;
                             if let Some(window) = overlay.as_mut() {
+                                window.set_traffic_active(traffic_active);
                                 window.set_rates("--", "--");
                             }
                         }
@@ -252,7 +286,9 @@ fn main() {
                     debug(&format!("tm: network sample failed: {error:?}"));
                     previous = None;
                     latest_rates = None;
+                    traffic_active = true;
                     if let Some(window) = overlay.as_mut() {
+                        window.set_traffic_active(traffic_active);
                         window.set_rates("--", "--");
                     }
                 }
@@ -267,7 +303,11 @@ fn main() {
                 }
             } else {
                 match OverlayWindow::create(manual_position) {
-                    Ok(window) => overlay = Some(window),
+                    Ok(mut window) => {
+                        window.set_hide_when_idle(hide_when_idle);
+                        window.set_traffic_active(traffic_active);
+                        overlay = Some(window);
+                    }
                     Err(error) => {
                         debug(&format!("tm: taskbar discovery failed: {error:?}"));
                     }
