@@ -1057,10 +1057,10 @@ impl OverlayWindow {
             SetWindowTextW(self.hwnd, title.as_ptr());
         }
         self.window_title = Some(title);
-        if self.manual_position.is_some() {
-            if let Some(title) = self.window_title.clone() {
-                self.update_manual_width(&title);
-            }
+        if self.manual_position.is_some()
+            && let Some(title) = self.window_title.clone()
+        {
+            self.update_manual_width(&title);
         }
         unsafe { InvalidateRect(self.hwnd, std::ptr::null(), 1) };
     }
@@ -1073,17 +1073,17 @@ impl OverlayWindow {
         hide_when_idle: bool,
         interfaces: &[NetworkInterface],
     ) -> Option<MenuAction> {
-        context_menu::show_context_menu(
-            HWND(self.hwnd as *mut c_void),
-            HWND(self.taskbar_hwnd as *mut c_void),
+        context_menu::show_context_menu(context_menu::MenuOptions {
+            owner: HWND(self.hwnd as *mut c_void),
+            foreground: HWND(self.taskbar_hwnd as *mut c_void),
             current,
             current_poll_interval_ms,
             current_interface,
-            self.manual_position.is_some(),
+            manual_overlay_position: self.manual_position.is_some(),
             hide_when_idle,
-            self.overlay_movement_locked,
+            overlay_movement_locked: self.overlay_movement_locked,
             interfaces,
-        )
+        })
     }
 
     pub fn choose_font(

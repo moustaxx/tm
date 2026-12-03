@@ -37,16 +37,16 @@ struct MenuHandles {
     interface_submenu_attached: bool,
 }
 
-struct MenuOptions<'a> {
-    owner: HWND,
-    foreground: HWND,
-    current: SpeedUnit,
-    current_poll_interval_ms: u64,
-    current_interface: Option<u32>,
-    manual_overlay_position: bool,
-    hide_when_idle: bool,
-    overlay_movement_locked: bool,
-    interfaces: &'a [NetworkInterface],
+pub struct MenuOptions<'a> {
+    pub owner: HWND,
+    pub foreground: HWND,
+    pub current: SpeedUnit,
+    pub current_poll_interval_ms: u64,
+    pub current_interface: Option<u32>,
+    pub manual_overlay_position: bool,
+    pub hide_when_idle: bool,
+    pub overlay_movement_locked: bool,
+    pub interfaces: &'a [NetworkInterface],
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -61,17 +61,7 @@ pub enum MenuAction {
     Exit,
 }
 
-pub fn show_context_menu(
-    owner: HWND,
-    foreground: HWND,
-    current: SpeedUnit,
-    current_poll_interval_ms: u64,
-    current_interface: Option<u32>,
-    manual_overlay_position: bool,
-    hide_when_idle: bool,
-    overlay_movement_locked: bool,
-    interfaces: &[NetworkInterface],
-) -> Option<MenuAction> {
+pub fn show_context_menu(options: MenuOptions<'_>) -> Option<MenuAction> {
     let menu = match unsafe { CreatePopupMenu() } {
         Ok(menu) => menu,
         Err(error) => {
@@ -127,20 +117,7 @@ pub fn show_context_menu(
         poll_interval_submenu_attached: false,
         interface_submenu_attached: false,
     };
-    let selection = build_and_track_menu(
-        &mut menus,
-        MenuOptions {
-            owner,
-            foreground,
-            current,
-            current_poll_interval_ms,
-            current_interface,
-            manual_overlay_position,
-            hide_when_idle,
-            overlay_movement_locked,
-            interfaces,
-        },
-    );
+    let selection = build_and_track_menu(&mut menus, options);
     if !menus.submenu_attached
         && let Err(error) = unsafe { DestroyMenu(menus.unit_menu) }
     {
