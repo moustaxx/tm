@@ -1,7 +1,7 @@
 use crate::context_menu::{self, MenuAction};
 use crate::display::SpeedUnit;
 use crate::network::NetworkInterface;
-use crate::settings::OverlayFont;
+use crate::settings::{OVERLAY_POSITION_SCALE, OverlayFont};
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use windows::Win32::Foundation::HWND;
@@ -474,7 +474,7 @@ pub fn calculate_overlay_rect(geometry: &TaskbarGeometry, size: Size) -> Rect {
 pub fn calculate_manual_overlay_rect(
     geometry: &TaskbarGeometry,
     size: Size,
-    horizontal_offset: i32,
+    position_ratio: u16,
 ) -> Rect {
     let scale = geometry.dpi as f64 / 96.0;
     let width = ((size.width as f64 * scale).round() as i32)
@@ -483,8 +483,12 @@ pub fn calculate_manual_overlay_rect(
     let height = ((size.height as f64 * scale).round() as i32)
         .max(1)
         .min(geometry.taskbar.bottom - geometry.taskbar.top);
-    let left = geometry.taskbar.left
-        + horizontal_offset.clamp(0, geometry.taskbar.right - geometry.taskbar.left - width);
+    let taskbar_width = geometry.taskbar.right - geometry.taskbar.left;
+    let max_offset = (taskbar_width - width).max(0);
+    let ratio = position_ratio.min(OVERLAY_POSITION_SCALE) as i64;
+    let horizontal_offset = ((taskbar_width as i64 * ratio + i64::from(OVERLAY_POSITION_SCALE) / 2)
+        / i64::from(OVERLAY_POSITION_SCALE)) as i32;
+    let left = geometry.taskbar.left + horizontal_offset.min(max_offset);
     let top =
         geometry.taskbar.top + ((geometry.taskbar.bottom - geometry.taskbar.top - height) / 2);
 
@@ -494,6 +498,16 @@ pub fn calculate_manual_overlay_rect(
         right: left + width,
         bottom: top + height,
     }
+}
+
+fn position_ratio_from_offset(taskbar_width: i32, offset: i32) -> u16 {
+    if taskbar_width <= 0 {
+        return 0;
+    }
+
+    let offset = offset.clamp(0, taskbar_width);
+    ((offset as i64 * i64::from(OVERLAY_POSITION_SCALE) + i64::from(taskbar_width) / 2)
+        / i64::from(taskbar_width)) as u16
 }
 
 pub fn should_show_overlay(taskbar_visible: bool, taskbar_height: i32, auto_hidden: bool) -> bool {
@@ -1007,7 +1021,7 @@ pub struct OverlayWindow {
     taskbar_hwnd: isize,
     taskbar_child: bool,
     window_title: Option<Vec<u16>>,
-    manual_position: Option<i32>,
+    manual_position: Option<u16>,
     manual_width: i32,
     hide_when_idle: bool,
     overlay_movement_locked: bool,
@@ -1016,7 +1030,7 @@ pub struct OverlayWindow {
 
 impl OverlayWindow {
     pub fn create(
-        manual_position: Option<i32>,
+        manual_position: Option<u16>,
         overlay_movement_locked: bool,
         font: &OverlayFont,
     ) -> Result<Self, TaskbarError> {
@@ -1198,7 +1212,7 @@ impl OverlayWindow {
         self.traffic_active = traffic_active;
     }
 
-    pub fn set_manual_position_from_window(&mut self) -> Result<i32, TaskbarError> {
+    pub fn set_manual_position_from_window(&mut self) -> Result<u16, TaskbarError> {
         let mode_changed = self.manual_position.is_none();
         let mut taskbar_rect = WinRect {
             left: 0,
@@ -1219,7 +1233,10 @@ impl OverlayWindow {
                 code: std::io::Error::last_os_error().raw_os_error().unwrap_or(0) as u32,
             });
         }
-        let position = (overlay_rect.left - taskbar_rect.left).max(0);
+        let position = position_ratio_from_offset(
+            taskbar_rect.right - taskbar_rect.left,
+            overlay_rect.left - taskbar_rect.left,
+        );
         self.manual_position = Some(position);
         OVERLAY_MANUAL_POSITION.with(|manual| manual.set(true));
         OVERLAY_DRAG_ENABLED.with(|enabled| enabled.set(!self.overlay_movement_locked));
@@ -1230,6 +1247,10 @@ impl OverlayWindow {
             unsafe { InvalidateRect(self.hwnd, std::ptr::null(), 1) };
         }
         Ok(position)
+    }
+
+    pub fn saved_manual_position(&self) -> Option<u16> {
+        self.manual_position
     }
 
     fn update_manual_width(&mut self, title: &[u16]) {
@@ -1403,7 +1424,7 @@ impl OverlayWindow {
         }
         let overlay = self.manual_position.map_or_else(
             || calculate_overlay_rect(&geometry, size),
-            |position| calculate_manual_overlay_rect(&geometry, size, position),
+            |ratio| calculate_manual_overlay_rect(&geometry, size, ratio),
         );
 
         let insert_after = if self.taskbar_child {

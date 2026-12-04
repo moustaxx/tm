@@ -59,7 +59,7 @@ fn settings_round_trip_in_one_json_file() {
         },
         poll_interval_ms: 5000,
         network_interface: Some(12),
-        overlay_position: Some(123),
+        overlay_position: Some(1230),
         hide_when_idle: true,
         overlay_movement_locked: true,
     };
@@ -70,6 +70,7 @@ fn settings_round_trip_in_one_json_file() {
     assert!(config.contains("\"speed_unit\""));
     assert!(config.contains("\"overlay_font\""));
     assert!(config.contains("\"poll_interval_ms\""));
+    assert!(config.contains("\"overlay_position_ratio\": 1230"));
 }
 
 #[test]
@@ -95,6 +96,16 @@ fn invalid_config_values_use_individual_defaults() {
         ..AppSettings::default()
     };
     assert_eq!(load_settings(path.path()).unwrap(), expected);
+}
+
+#[test]
+fn legacy_pixel_position_is_ignored() {
+    let path = TempPath::new();
+    fs::create_dir_all(path.directory()).unwrap();
+    fs::write(path.path(), r#"{"overlay_position": 640}"#).unwrap();
+
+    let settings = load_settings(path.path()).unwrap();
+    assert_eq!(settings.overlay_position, None);
 }
 
 #[test]
@@ -130,5 +141,5 @@ fn legacy_setting_files_are_ignored() {
 #[test]
 fn unsupported_values_cannot_be_saved() {
     assert!(save_poll_interval_ms(750).is_err());
-    assert!(save_overlay_position(Some(-1)).is_err());
+    assert!(save_overlay_position(Some(10_001)).is_err());
 }

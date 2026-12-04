@@ -62,6 +62,20 @@ fn debug(message: &str) {
     unsafe { OutputDebugStringW(text.as_ptr()) };
 }
 
+fn update_manual_position_setting(manual_position: &mut Option<u16>, window: &OverlayWindow) {
+    let updated_position = window.saved_manual_position();
+    if updated_position == *manual_position {
+        return;
+    }
+
+    *manual_position = updated_position;
+    if let Some(position) = updated_position
+        && let Err(error) = save_overlay_position(Some(position))
+    {
+        debug(&format!("tm: overlay position save failed: {error:?}"));
+    }
+}
+
 fn main() {
     let mut current_unit = match load_speed_unit() {
         Ok(unit) => unit,
@@ -116,7 +130,10 @@ fn main() {
     };
     let mut overlay =
         match OverlayWindow::create(manual_position, overlay_movement_locked, &current_font) {
-            Ok(window) => Some(window),
+            Ok(window) => {
+                update_manual_position_setting(&mut manual_position, &window);
+                Some(window)
+            }
             Err(error) => {
                 debug(&format!("tm: taskbar lookup failed: {error:?}"));
                 None
@@ -346,6 +363,7 @@ fn main() {
                 match OverlayWindow::create(manual_position, overlay_movement_locked, &current_font)
                 {
                     Ok(mut window) => {
+                        update_manual_position_setting(&mut manual_position, &window);
                         window.set_hide_when_idle(hide_when_idle);
                         window.set_traffic_active(traffic_active);
                         overlay = Some(window);

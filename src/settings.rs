@@ -3,6 +3,8 @@ use serde_json::{Value, json};
 use std::io;
 use std::path::{Path, PathBuf};
 
+pub const OVERLAY_POSITION_SCALE: u16 = 10_000;
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct OverlayFont {
     pub family: String,
@@ -28,7 +30,7 @@ struct AppSettings {
     overlay_font: OverlayFont,
     poll_interval_ms: u64,
     network_interface: Option<u32>,
-    overlay_position: Option<i32>,
+    overlay_position: Option<u16>,
     hide_when_idle: bool,
     overlay_movement_locked: bool,
 }
@@ -85,15 +87,15 @@ pub fn save_network_interface(interface_index: Option<u32>) -> io::Result<()> {
     update_settings(|settings| settings.network_interface = interface_index)
 }
 
-pub fn load_overlay_position() -> io::Result<Option<i32>> {
+pub fn load_overlay_position() -> io::Result<Option<u16>> {
     Ok(load_settings(&config_path()?)?.overlay_position)
 }
 
-pub fn save_overlay_position(position: Option<i32>) -> io::Result<()> {
-    if position.is_some_and(|position| position < 0) {
+pub fn save_overlay_position(position: Option<u16>) -> io::Result<()> {
+    if position.is_some_and(|position| position > OVERLAY_POSITION_SCALE) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "overlay position must be non-negative",
+            "overlay position must be between 0 and 10000",
         ));
     }
     update_settings(|settings| settings.overlay_position = position)
@@ -188,10 +190,10 @@ fn settings_from_json(value: &Value) -> AppSettings {
         .and_then(Value::as_u64)
         .and_then(|value| u32::try_from(value).ok());
     let overlay_position = value
-        .get("overlay_position")
-        .and_then(Value::as_i64)
-        .and_then(|value| i32::try_from(value).ok())
-        .filter(|value| *value >= 0);
+        .get("overlay_position_ratio")
+        .and_then(Value::as_u64)
+        .and_then(|value| u16::try_from(value).ok())
+        .filter(|value| *value <= OVERLAY_POSITION_SCALE);
     let hide_when_idle = value
         .get("hide_when_idle")
         .and_then(Value::as_bool)
@@ -228,7 +230,7 @@ fn settings_to_json(settings: &AppSettings) -> Value {
         },
         "poll_interval_ms": settings.poll_interval_ms,
         "network_interface": settings.network_interface,
-        "overlay_position": settings.overlay_position,
+        "overlay_position_ratio": settings.overlay_position,
         "hide_when_idle": settings.hide_when_idle,
         "overlay_movement_locked": settings.overlay_movement_locked,
     })

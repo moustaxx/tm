@@ -116,7 +116,7 @@ fn manually_positions_overlay_horizontally_within_taskbar_bounds() {
             width: 180,
             height: 32,
         },
-        640,
+        3333,
     );
     assert_eq!(
         overlay,
@@ -134,7 +134,7 @@ fn manually_positions_overlay_horizontally_within_taskbar_bounds() {
             width: 180,
             height: 32,
         },
-        i32::MAX,
+        10_000,
     );
     assert_eq!(clamped.right, geometry.taskbar.right);
     assert_eq!(clamped.top, geometry.taskbar.top + 4);
@@ -164,7 +164,7 @@ fn manual_overlay_width_expands_to_the_right() {
             width: 120,
             height: 32,
         },
-        200,
+        2000,
     );
     let wide = calculate_manual_overlay_rect(
         &geometry,
@@ -172,12 +172,61 @@ fn manual_overlay_width_expands_to_the_right() {
             width: 240,
             height: 32,
         },
-        200,
+        2000,
     );
 
     assert_eq!(narrow.left, wide.left);
     assert!(wide.right > narrow.right);
     assert_eq!(narrow.top, wide.top);
+}
+
+#[test]
+fn manual_overlay_position_scales_proportionally_across_taskbar_sizes() {
+    let small_geometry = TaskbarGeometry {
+        taskbar: Rect {
+            left: 0,
+            top: 1040,
+            right: 1000,
+            bottom: 1080,
+        },
+        notification_area: Rect {
+            left: 900,
+            top: 1040,
+            right: 1000,
+            bottom: 1080,
+        },
+        dpi: 96,
+    };
+    let large_geometry = TaskbarGeometry {
+        taskbar: Rect {
+            left: -1920,
+            top: 1040,
+            right: 0,
+            bottom: 1080,
+        },
+        notification_area: Rect {
+            left: -360,
+            top: 1040,
+            right: 0,
+            bottom: 1080,
+        },
+        dpi: 120,
+    };
+    let size = Size {
+        width: 180,
+        height: 32,
+    };
+    let small = calculate_manual_overlay_rect(&small_geometry, size, 5000);
+    let large = calculate_manual_overlay_rect(&large_geometry, size, 5000);
+
+    assert_eq!(small.left, 500);
+    assert_eq!(large.left, -960);
+}
+
+#[test]
+fn manual_offset_is_saved_as_taskbar_width_ratio() {
+    assert_eq!(position_ratio_from_offset(1920, 640), 3333);
+    assert_eq!(position_ratio_from_offset(1920, i32::MAX), 10_000);
 }
 
 #[test]
